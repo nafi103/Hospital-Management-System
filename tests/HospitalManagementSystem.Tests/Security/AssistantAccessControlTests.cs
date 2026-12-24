@@ -187,5 +187,57 @@ namespace HospitalManagementSystem.Tests.Security
             Assert.Equal(100, model.Id);
             Assert.Equal("John Doe", model.FullName);
         }
+
+        [Fact]
+        public async Task Appointments_EditAndDelete_CrossChamberAssistant_ReturnsForbid()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            context.Appointments.Add(new Appointment
+            {
+                Id = 300,
+                PatientId = 100,
+                DoctorId = 11, // Dr Bob
+                AppointmentDatetime = DateTime.UtcNow.AddHours(1),
+                EndTime = DateTime.UtcNow.AddHours(1).AddMinutes(15),
+                Status = AppointmentStatus.Scheduled,
+                ReasonForVisit = "Dr Bob consult",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var controller = new AppointmentsController(
+                context,
+                new TestHubContext<NotificationHub>(),
+                new TestServiceScopeFactory(),
+                NullLogger<AppointmentsController>.Instance);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAssistant(assistantId: 20, assignedDoctorId: 10));
+
+            Assert.IsType<ForbidResult>(await controller.Edit(300));
+            Assert.IsType<ForbidResult>(await controller.Edit(300, new Appointment { Id = 300, DoctorId = 10, ReasonForVisit = "Tamper" }));
+            Assert.IsType<ForbidResult>(await controller.Delete(300));
+            Assert.IsType<ForbidResult>(await controller.DeleteConfirmed(300));
+            Assert.NotNull(await context.Appointments.FindAsync(300));
+        }
+
+        [Fact]
+        public async Task Appointments_Index_AssistantWithoutAssignedDoctorClaim_ReturnsForbid()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var controller = new AppointmentsController(
+                context,
+                new TestHubContext<NotificationHub>(),
+                new TestServiceScopeFactory(),
+                NullLogger<AppointmentsController>.Instance);
+            var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[]
+            {
+                new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Assistant"),
+                new System.Security.Claims.Claim("UserId", "99")
+            }, "TestAuth"));
+            ControllerTestHelper.SetupController(controller, principal);
+
+            Assert.IsType<ForbidResult>(await controller.Index());
+            Assert.IsType<ForbidResult>(controller.Create());
+        }
     }
 }

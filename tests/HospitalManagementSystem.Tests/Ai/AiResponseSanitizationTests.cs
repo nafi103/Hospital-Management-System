@@ -178,7 +178,7 @@ namespace HospitalManagementSystem.Tests.Ai
             Assert.Equal(AiFailureReason.InvalidResponse, ex.Reason);
             Assert.Contains("empty response", ex.Message);
 
-            var groupProxy = hubClients.GetGroupProxy($"AiStream_{streamId}");
+            var groupProxy = hubClients.GetGroupProxy($"AiStream_10_{streamId}");
             var errorCall = Assert.Single(groupProxy.Invocations, i => i.Method == "StreamError");
             Assert.Contains("empty response", errorCall.Args[0]?.ToString());
         }

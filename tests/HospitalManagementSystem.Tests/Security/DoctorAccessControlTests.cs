@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Hubs;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -34,7 +35,7 @@ namespace HospitalManagementSystem.Tests.Security
             await context.SaveChangesAsync();
 
             // Act: Dr Bob (Id: 11) attempts to view Patient 100's record with NO care relationship
-            var controller = new MedicalRecordsController(context);
+            var controller = new MedicalRecordsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
 
             var result = await controller.Details(1);
@@ -74,7 +75,7 @@ namespace HospitalManagementSystem.Tests.Security
             await context.SaveChangesAsync();
 
             // Act: Dr Bob views the record
-            var controller = new MedicalRecordsController(context);
+            var controller = new MedicalRecordsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
 
             var result = await controller.Details(1);
@@ -113,7 +114,7 @@ namespace HospitalManagementSystem.Tests.Security
             await context.SaveChangesAsync();
 
             // Act: Dr Bob views the record
-            var controller = new MedicalRecordsController(context);
+            var controller = new MedicalRecordsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
 
             var result = await controller.Details(1);
@@ -142,7 +143,7 @@ namespace HospitalManagementSystem.Tests.Security
             context.MedicalRecords.Add(record);
             await context.SaveChangesAsync();
 
-            var controller = new MedicalRecordsController(context);
+            var controller = new MedicalRecordsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
 
             var result = await controller.Details(1);

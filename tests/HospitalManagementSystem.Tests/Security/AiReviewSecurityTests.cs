@@ -24,10 +24,26 @@ namespace HospitalManagementSystem.Tests.Security
                 Task.FromResult(new AiSuggestion { Id = 999, PatientId = 100 });
         }
 
-        private async Task<(ApplicationDbContext Context, AiReviewController Controller)> CreateTestSetupAsync(ClaimsPrincipal user)
+        private async Task<(ApplicationDbContext Context, AiReviewController Controller)> CreateTestSetupAsync(ClaimsPrincipal user, bool grantCareRelationshipForDoctor10 = true)
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new AiReviewController(context, new DummyClinicalAiService());
+            if (grantCareRelationshipForDoctor10)
+            {
+                context.Appointments.Add(new Appointment
+                {
+                    PatientId = 100,
+                    DoctorId = 10,
+                    AppointmentDatetime = DateTime.UtcNow.AddHours(-1),
+                    EndTime = DateTime.UtcNow.AddMinutes(-45),
+                    ReasonForVisit = "Follow-up",
+                    Status = AppointmentStatus.InConsultation,
+                    CreatedAt = DateTime.UtcNow,
+                    UpdatedAt = DateTime.UtcNow
+                });
+                await context.SaveChangesAsync();
+            }
+
+            var controller = new AiReviewController(context, new DummyClinicalAiService(), new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, user);
             return (context, controller);
         }
@@ -236,6 +252,60 @@ namespace HospitalManagementSystem.Tests.Security
 
             // Assert
             Assert.IsType<ForbidResult>(result);
+        }
+
+        [Fact]
+        public async Task Accept_And_RenderSuggestion_DoctorWithoutCareRelationship_ReturnsForbid()
+        {
+            // Arrange: Dr Alice (10) has care relationship with Patient 100; Dr Bob (11) does not.
+            var (context, _) = await CreateTestSetupAsync(TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
+            var suggestion = new AiSuggestion
+            {
+                Id = 99,
+                PatientId = 100,
+                SuggestionType = AiSuggestionType.CaseSummary,
+                PayloadJson = "{\"summary\": \"Sensitive draft\"}",
+                Verdict = AiSuggestionVerdict.Pending,
+                CreatedAt = DateTime.UtcNow
+            };
+            context.AiSuggestions.Add(suggestion);
+            await context.SaveChangesAsync();
+
+            var bobController = new AiReviewController(context, new DummyClinicalAiService(), new ClinicalAccessService(context));
+            ControllerTestHelper.SetupController(bobController, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
+
+            Assert.IsType<ForbidResult>(await bobController.GenerateCaseSummary(100, "stream-1"));
+            Assert.IsType<ForbidResult>(await bobController.RenderSuggestion(99));
+            Assert.IsType<ForbidResult>(await bobController.Accept(99, returnUrl: null));
+            Assert.IsType<ForbidResult>(await bobController.Reject(99, returnUrl: null));
+            Assert.IsType<ForbidResult>(await bobController.Edit(99, "{\"summary\":\"tampered\"}", returnUrl: null));
+
+            var unchanged = await context.AiSuggestions.FindAsync(99);
+            Assert.Equal(AiSuggestionVerdict.Pending, unchanged!.Verdict);
+        }
+
+        [Fact]
+        public async Task PatientAllergies_CrossDoctor_ReturnsForbid()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var allergy = new PatientAllergy
+            {
+                Id = 50,
+                PatientId = 100,
+                Substance = "Penicillin",
+                Severity = AllergySeverity.Severe,
+                RecordedById = 10,
+                CreatedAt = DateTime.UtcNow
+            };
+            context.PatientAllergies.Add(allergy);
+            await context.SaveChangesAsync();
+
+            var bobAllergyController = new PatientAllergiesController(context, new ClinicalAccessService(context));
+            ControllerTestHelper.SetupController(bobAllergyController, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
+
+            Assert.IsType<ForbidResult>(await bobAllergyController.Create(100, "Aspirin", "Rash", AllergySeverity.Mild, null));
+            Assert.IsType<ForbidResult>(await bobAllergyController.Delete(50));
+            Assert.NotNull(await context.PatientAllergies.FindAsync(50));
         }
     }
 }

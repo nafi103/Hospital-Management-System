@@ -35,6 +35,12 @@ namespace HospitalManagementSystem.Controllers
             _logger = logger;
         }
 
+        private bool TryGetAssistantDoctorId(out int docId)
+        {
+            var claim = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;
+            return int.TryParse(claim, out docId) && docId > 0;
+        }
+
         // GET: Appointments
         public async Task<IActionResult> Index()
         {
@@ -51,11 +57,11 @@ namespace HospitalManagementSystem.Controllers
 
             if (User.IsInRole("Assistant"))
             {
-                var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;
-                if (int.TryParse(doctorIdClaim, out int docId))
+                if (!TryGetAssistantDoctorId(out int docId))
                 {
-                    query = query.Where(a => a.DoctorId == docId);
+                    return Forbid();
                 }
+                query = query.Where(a => a.DoctorId == docId);
             }
 
             var appointments = await query
@@ -86,11 +92,11 @@ namespace HospitalManagementSystem.Controllers
 
             if (User.IsInRole("Assistant"))
             {
-                var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;
-                if (int.TryParse(doctorIdClaim, out int docId))
+                if (!TryGetAssistantDoctorId(out int docId))
                 {
-                    doctorsQuery = doctorsQuery.Where(u => u.Id == docId);
+                    return Forbid();
                 }
+                doctorsQuery = doctorsQuery.Where(u => u.Id == docId);
             }
 
             var doctors = doctorsQuery.Select(u => new { u.Id, u.FullName }).ToList();
@@ -116,11 +122,11 @@ namespace HospitalManagementSystem.Controllers
 
             if (User.IsInRole("Assistant"))
             {
-                var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;
-                if (int.TryParse(doctorIdClaim, out int docId))
+                if (!TryGetAssistantDoctorId(out int docId))
                 {
-                    appointment.DoctorId = docId;
+                    return Forbid();
                 }
+                appointment.DoctorId = docId;
                 appointment.Status = AppointmentStatus.Scheduled;
             }
 
@@ -177,11 +183,11 @@ namespace HospitalManagementSystem.Controllers
                 
             if (User.IsInRole("Assistant"))
             {
-                var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;
-                if (int.TryParse(doctorIdClaim, out int docId))
+                if (!TryGetAssistantDoctorId(out int docId))
                 {
-                    doctorsQuery = doctorsQuery.Where(u => u.Id == docId);
+                    return Forbid();
                 }
+                doctorsQuery = doctorsQuery.Where(u => u.Id == docId);
             }
 
             var doctors = doctorsQuery.Select(u => new { u.Id, u.FullName }).ToList();
@@ -207,6 +213,11 @@ namespace HospitalManagementSystem.Controllers
             if (appointment == null)
             {
                 return NotFound();
+            }
+
+            if (User.IsInRole("Assistant") && (!TryGetAssistantDoctorId(out int assignedDocId) || appointment.DoctorId != assignedDocId))
+            {
+                return Forbid();
             }
 
             var doctors = _context.Users
@@ -238,6 +249,15 @@ namespace HospitalManagementSystem.Controllers
             if (tracked == null)
             {
                 return NotFound();
+            }
+
+            if (User.IsInRole("Assistant"))
+            {
+                if (!TryGetAssistantDoctorId(out int assignedDocId) || tracked.DoctorId != assignedDocId)
+                {
+                    return Forbid();
+                }
+                appointment.DoctorId = assignedDocId;
             }
 
             // State machine validation: terminal appointments cannot revert to Scheduled or InConsultation
@@ -309,6 +329,11 @@ namespace HospitalManagementSystem.Controllers
                 return NotFound();
             }
 
+            if (User.IsInRole("Assistant") && (!TryGetAssistantDoctorId(out int assignedDocId) || appointment.DoctorId != assignedDocId))
+            {
+                return Forbid();
+            }
+
             return View(appointment);
         }
 
@@ -320,6 +345,10 @@ namespace HospitalManagementSystem.Controllers
             var appointment = await _context.Appointments.FindAsync(id);
             if (appointment != null)
             {
+                if (User.IsInRole("Assistant") && (!TryGetAssistantDoctorId(out int assignedDocId) || appointment.DoctorId != assignedDocId))
+                {
+                    return Forbid();
+                }
                 _context.Appointments.Remove(appointment);
             }
 

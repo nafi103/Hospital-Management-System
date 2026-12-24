@@ -88,7 +88,7 @@ namespace HospitalManagementSystem.Tests
             Assert.Contains("Acute Bronchitis Evaluation", suggestion.PayloadJson);
 
             // Verify SignalR notifications sent to the stream group
-            var groupProxy = hubClients.GetGroupProxy($"AiStream_{streamId}");
+            var groupProxy = hubClients.GetGroupProxy($"AiStream_10_{streamId}");
             var switchInvocations = groupProxy.Invocations.Where(i => i.Method == "StreamRestarted").ToList();
             Assert.NotEmpty(switchInvocations);
             Assert.Contains(switchInvocations, i => i.Args[0]?.ToString()?.Contains("Switching to backup AI provider (Gemini)") == true);
@@ -132,7 +132,7 @@ namespace HospitalManagementSystem.Tests
             Assert.Equal("claude-3-5", suggestion.ModelId);
             Assert.Contains("Tertiary Provider Summary", suggestion.PayloadJson);
 
-            var groupProxy = hubClients.GetGroupProxy($"AiStream_{streamId}");
+            var groupProxy = hubClients.GetGroupProxy($"AiStream_10_{streamId}");
             var switchInvocations = groupProxy.Invocations.Where(i => i.Method == "StreamRestarted").ToList();
             Assert.Contains(switchInvocations, i => i.Args[0]?.ToString()?.Contains("Switching to backup AI provider (Gemini)") == true);
             Assert.Contains(switchInvocations, i => i.Args[0]?.ToString()?.Contains("Switching to backup AI provider (Anthropic)") == true);
@@ -167,7 +167,7 @@ namespace HospitalManagementSystem.Tests
 
             Assert.Equal(AiFailureReason.Unknown, ex.Reason);
 
-            var groupProxy = hubClients.GetGroupProxy($"AiStream_{streamId}");
+            var groupProxy = hubClients.GetGroupProxy($"AiStream_10_{streamId}");
             var errorInvocation = Assert.Single(groupProxy.Invocations, i => i.Method == "StreamError");
             Assert.Contains("All configured AI providers are unavailable", errorInvocation.Args[0]?.ToString());
 

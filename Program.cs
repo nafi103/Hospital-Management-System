@@ -55,6 +55,7 @@ builder.Services.AddScoped<IClinicalAiService, ClinicalAiService>();
 builder.Services.AddScoped<IAppointmentBookingService, DoctorScheduleService>();
 builder.Services.AddScoped<DemoDataSeeder>();
 builder.Services.AddScoped<ILedgerIntegrityService, LedgerIntegrityService>();
+builder.Services.AddScoped<IClinicalAccessService, ClinicalAccessService>();
 builder.Services.AddSingleton<IPrescriptionSecurityService, PrescriptionSecurityService>();
 builder.Services.AddScoped<IAcuityQueueService, AcuityQueueService>();
 

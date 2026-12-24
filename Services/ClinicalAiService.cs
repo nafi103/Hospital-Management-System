@@ -362,7 +362,7 @@ namespace HospitalManagementSystem.Services
 
         public async Task<AiSuggestion> GenerateCaseSummaryAsync(int patientId, int requestedByUserId, string streamId, CancellationToken ct = default)
         {
-            var group = _streamHub.Clients.Group($"AiStream_{streamId}");
+            var group = _streamHub.Clients.Group($"AiStream_{requestedByUserId}_{streamId}");
 
             var (patient, records, scrubbed) = await BuildScrubbedPatientContextAsync(patientId, ct);
             var validRecordIds = records.Select(r => r.Id).ToHashSet();
@@ -439,7 +439,7 @@ namespace HospitalManagementSystem.Services
 
         public async Task<AiSuggestion> GeneratePatientInstructionsAsync(int prescriptionId, int requestedByUserId, string streamId, CancellationToken ct = default)
         {
-            var group = _streamHub.Clients.Group($"AiStream_{streamId}");
+            var group = _streamHub.Clients.Group($"AiStream_{requestedByUserId}_{streamId}");
 
             var prescription = await _context.Prescriptions
                 .AsNoTracking()

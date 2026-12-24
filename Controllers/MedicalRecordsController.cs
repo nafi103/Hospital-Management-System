@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 
 namespace HospitalManagementSystem.Controllers
 {
@@ -15,10 +16,12 @@ namespace HospitalManagementSystem.Controllers
         private const int PageSize = 20;
 
         private readonly ApplicationDbContext _context;
+        private readonly IClinicalAccessService _accessService;
 
-        public MedicalRecordsController(ApplicationDbContext context)
+        public MedicalRecordsController(ApplicationDbContext context, IClinicalAccessService accessService)
         {
             _context = context;
+            _accessService = accessService;
         }
 
         // GET: MedicalRecords
@@ -58,34 +61,48 @@ namespace HospitalManagementSystem.Controllers
         }
 
         // GET: MedicalRecords/Create
-        public IActionResult Create(int? patientId, int? doctorId, int? appointmentId)
+        public async Task<IActionResult> Create(int? patientId, int? doctorId, int? appointmentId)
         {
             if (appointmentId.HasValue)
             {
                 ViewBag.AppointmentId = appointmentId.Value;
-                var appointment = _context.Appointments
+                var appointment = await _context.Appointments
                     .Include(a => a.Patient)
                     .Include(a => a.Doctor)
-                    .FirstOrDefault(a => a.Id == appointmentId.Value);
+                    .FirstOrDefaultAsync(a => a.Id == appointmentId.Value);
 
                 if (appointment != null)
                 {
+                    if (User.IsInRole("Doctor"))
+                    {
+                        var currentDocId = _accessService.GetEffectiveDoctorId(User);
+                        if (!currentDocId.HasValue || appointment.DoctorId != currentDocId.Value)
+                        {
+                            return Forbid();
+                        }
+                    }
+
                     if (!patientId.HasValue) patientId = appointment.PatientId;
                     if (!doctorId.HasValue) doctorId = appointment.DoctorId;
                     ViewBag.Appointment = appointment;
                 }
             }
 
-            var doctors = _context.Users
+            if (patientId.HasValue && User.IsInRole("Doctor") && !await _accessService.CanAccessPatientAsync(User, patientId.Value))
+            {
+                return Forbid();
+            }
+
+            var doctors = await _context.Users
                 .Include(u => u.Role)
                 .Where(u => u.Role.RoleName == "Doctor")
                 .Select(u => new { u.Id, u.FullName })
-                .ToList();
+                .ToListAsync();
             ViewData["DoctorId"] = new SelectList(doctors, "Id", "FullName", doctorId);
 
             if (doctorId.HasValue)
             {
-                var doctor = _context.Users.Find(doctorId.Value);
+                var doctor = await _context.Users.FindAsync(doctorId.Value);
                 if (doctor != null)
                 {
                     ViewBag.PreselectedDoctorId = doctor.Id;
@@ -95,7 +112,7 @@ namespace HospitalManagementSystem.Controllers
 
             if (patientId.HasValue)
             {
-                var patient = _context.Patients.Find(patientId.Value);
+                var patient = await _context.Patients.FindAsync(patientId.Value);
                 if (patient != null)
                 {
                     ViewBag.PreselectedPatientId = patient.Id;
@@ -123,10 +140,16 @@ namespace HospitalManagementSystem.Controllers
 
             if (User.IsInRole("Doctor"))
             {
-                var userIdClaim = User.FindFirst("UserId")?.Value;
-                if (int.TryParse(userIdClaim, out int currentDoctorId))
+                var currentDoctorId = _accessService.GetEffectiveDoctorId(User);
+                if (!currentDoctorId.HasValue)
                 {
-                    record.DoctorId = currentDoctorId;
+                    return Forbid();
+                }
+                record.DoctorId = currentDoctorId.Value;
+
+                if (!await _accessService.CanAccessPatientAsync(User, record.PatientId))
+                {
+                    return Forbid();
                 }
             }
 
@@ -141,9 +164,9 @@ namespace HospitalManagementSystem.Controllers
             if (record.AppointmentId.HasValue)
             {
                 var appt = await _context.Appointments.FindAsync(record.AppointmentId.Value);
-                if (appt == null || appt.PatientId != record.PatientId)
+                if (appt == null || appt.PatientId != record.PatientId || appt.DoctorId != record.DoctorId)
                 {
-                    ModelState.AddModelError("AppointmentId", "The specified appointment is invalid or does not belong to this patient.");
+                    ModelState.AddModelError("AppointmentId", "The specified appointment is invalid or does not match this patient and doctor.");
                 }
             }
 
@@ -232,47 +255,8 @@ namespace HospitalManagementSystem.Controllers
             return PartialView("_RecordQuickViewModalBody", record);
         }
 
-        private async Task<bool> CanAccessRecordAsync(MedicalRecord record)
-        {
-            // Verify clinical care relationship if caller is a Doctor or Assistant
-            if (User.IsInRole("Doctor") || User.IsInRole("Assistant"))
-            {
-                int? effectiveDoctorId = null;
-                if (User.IsInRole("Doctor"))
-                {
-                    var userIdClaim = User.FindFirst("UserId")?.Value;
-                    if (int.TryParse(userIdClaim, out int docId)) effectiveDoctorId = docId;
-                }
-                else if (User.IsInRole("Assistant"))
-                {
-                    var asstDocClaim = User.FindFirst("AssignedDoctorId")?.Value;
-                    if (int.TryParse(asstDocClaim, out int docId)) effectiveDoctorId = docId;
-                }
-
-                if (effectiveDoctorId.HasValue)
-                {
-                    var docId = effectiveDoctorId.Value;
-                    if (record.DoctorId != docId)
-                    {
-                        var hasCareRelationship = await _context.Appointments.AnyAsync(a => a.PatientId == record.PatientId && a.DoctorId == docId)
-                            || await _context.Admissions.AnyAsync(a => a.PatientId == record.PatientId && a.AdmittingDoctorId == docId)
-                            || await _context.MedicalRecords.AnyAsync(m => m.PatientId == record.PatientId && m.DoctorId == docId)
-                            || await _context.Prescriptions.AnyAsync(p => p.PatientId == record.PatientId && p.DoctorId == docId);
-
-                        if (!hasCareRelationship)
-                        {
-                            return false;
-                        }
-                    }
-                }
-                else
-                {
-                    return false;
-                }
-            }
-
-            return true;
-        }
+        private Task<bool> CanAccessRecordAsync(MedicalRecord record) =>
+            _accessService.CanAccessMedicalRecordAsync(User, record);
 
         // GET: MedicalRecords/Delete/5
         [Authorize(Roles = "Admin")]

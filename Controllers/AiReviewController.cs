@@ -14,11 +14,16 @@ namespace HospitalManagementSystem.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IClinicalAiService _aiService;
+        private readonly IClinicalAccessService _accessService;
 
-        public AiReviewController(ApplicationDbContext context, IClinicalAiService aiService)
+        public AiReviewController(
+            ApplicationDbContext context,
+            IClinicalAiService aiService,
+            IClinicalAccessService accessService)
         {
             _context = context;
             _aiService = aiService;
+            _accessService = accessService;
         }
 
         private int? CurrentUserId()
@@ -41,6 +46,11 @@ namespace HospitalManagementSystem.Controllers
             if (string.IsNullOrWhiteSpace(streamId))
             {
                 return BadRequest(new { error = "Missing stream id." });
+            }
+
+            if (!await _accessService.CanAccessPatientAsync(User, patientId))
+            {
+                return Forbid();
             }
 
             try
@@ -78,6 +88,22 @@ namespace HospitalManagementSystem.Controllers
                 return BadRequest(new { error = "Missing stream id." });
             }
 
+            var rxPatientId = await _context.Prescriptions
+                .AsNoTracking()
+                .Where(p => p.Id == prescriptionId)
+                .Select(p => (int?)p.PatientId)
+                .FirstOrDefaultAsync();
+
+            if (!rxPatientId.HasValue)
+            {
+                return NotFound();
+            }
+
+            if (!await _accessService.CanAccessPatientAsync(User, rxPatientId.Value))
+            {
+                return Forbid();
+            }
+
             try
             {
                 var suggestion = await _aiService.GeneratePatientInstructionsAsync(prescriptionId, userId.Value, streamId);
@@ -110,6 +136,11 @@ namespace HospitalManagementSystem.Controllers
                 .Include(s => s.ReviewedBy)
                 .FirstOrDefaultAsync(s => s.Id == id);
             if (suggestion == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, suggestion.PatientId))
+            {
+                return Forbid();
+            }
 
             // Honored regardless of compact/full rendering - without it, Accept/Edit/Reject
             // on a suggestion rendered anywhere other than the patient page (e.g. the
@@ -149,6 +180,11 @@ namespace HospitalManagementSystem.Controllers
 
             var suggestion = await _context.AiSuggestions.FindAsync(id);
             if (suggestion == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, suggestion.PatientId))
+            {
+                return Forbid();
+            }
 
             var now = DateTime.UtcNow;
             int rowsAffected;
@@ -200,6 +236,11 @@ namespace HospitalManagementSystem.Controllers
 
             var suggestion = await _context.AiSuggestions.FindAsync(id);
             if (suggestion == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, suggestion.PatientId))
+            {
+                return Forbid();
+            }
 
             var now = DateTime.UtcNow;
             int rowsAffected;
@@ -258,6 +299,11 @@ namespace HospitalManagementSystem.Controllers
 
             var suggestion = await _context.AiSuggestions.FindAsync(id);
             if (suggestion == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, suggestion.PatientId))
+            {
+                return Forbid();
+            }
 
             var now = DateTime.UtcNow;
             int rowsAffected;

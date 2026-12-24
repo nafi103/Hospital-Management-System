@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 
 namespace HospitalManagementSystem.Controllers
 {
@@ -13,10 +14,12 @@ namespace HospitalManagementSystem.Controllers
     public class PatientAllergiesController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IClinicalAccessService _accessService;
 
-        public PatientAllergiesController(ApplicationDbContext context)
+        public PatientAllergiesController(ApplicationDbContext context, IClinicalAccessService accessService)
         {
             _context = context;
+            _accessService = accessService;
         }
 
         // POST: PatientAllergies/Create
@@ -26,6 +29,11 @@ namespace HospitalManagementSystem.Controllers
         {
             var patient = await _context.Patients.FindAsync(patientId);
             if (patient == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, patientId))
+            {
+                return Forbid();
+            }
 
             if (string.IsNullOrWhiteSpace(substance))
             {
@@ -91,6 +99,11 @@ namespace HospitalManagementSystem.Controllers
         {
             var allergy = await _context.PatientAllergies.FindAsync(id);
             if (allergy == null) return NotFound();
+
+            if (!await _accessService.CanAccessPatientAsync(User, allergy.PatientId))
+            {
+                return Forbid();
+            }
 
             int patientId = allergy.PatientId;
             _context.PatientAllergies.Remove(allergy);
