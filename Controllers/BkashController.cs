@@ -221,7 +221,7 @@ namespace HospitalManagementSystem.Controllers
                     Amount = paidAmount,
                     PaymentMethod = "bKash",
                     TransactionId = trxId,
-                    TransactionDate = DateTime.UtcNow,
+                    TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(DateTime.UtcNow),
                     Notes = $"bKash Tokenized Checkout | PaymentID: {executeResponse.PaymentID} | TrxID: {trxId} | Payer: {executeResponse.CustomerMsisdn ?? executeResponse.PayerReference ?? "N/A"}"
                 };
 

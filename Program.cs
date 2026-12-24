@@ -55,7 +55,7 @@ builder.Services.AddScoped<IClinicalAiService, ClinicalAiService>();
 builder.Services.AddScoped<IAppointmentBookingService, DoctorScheduleService>();
 builder.Services.AddScoped<DemoDataSeeder>();
 builder.Services.AddScoped<ILedgerIntegrityService, LedgerIntegrityService>();
-builder.Services.AddScoped<IPrescriptionSecurityService, PrescriptionSecurityService>();
+builder.Services.AddSingleton<IPrescriptionSecurityService, PrescriptionSecurityService>();
 builder.Services.AddScoped<IAcuityQueueService, AcuityQueueService>();
 
 builder.Services.AddHttpClient<GroqClient>();
@@ -67,6 +67,12 @@ builder.Services.AddScoped<IAiTextProvider, AnthropicTextProvider>();
 HospitalClock.Initialize(builder.Configuration["HospitalSettings:TimeZoneId"]);
 
 var app = builder.Build();
+
+// Fail fast if the prescription HMAC signing key is missing or too short (skipped for --seed-demo).
+if (!args.Contains("--seed-demo"))
+{
+    _ = app.Services.GetRequiredService<IPrescriptionSecurityService>();
+}
 
 // One-time seed: if no provider has ever been configured through the admin UI, copy
 // whatever Gemini/Groq keys already exist in config (user-secrets) into the database

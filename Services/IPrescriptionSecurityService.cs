@@ -13,8 +13,9 @@ namespace HospitalManagementSystem.Services
 
     public interface IPrescriptionSecurityService
     {
-        string GenerateSignature(int prescriptionId, string uhid, DateTime issuedAt);
-        bool VerifySignature(int prescriptionId, string uhid, DateTime issuedAt, string signature);
+        string ComputeContentDigest(Prescription prescription);
+        string GenerateSignature(int prescriptionId, string uhid, DateTime issuedAt, int doctorId = 0, string contentDigest = "");
+        bool VerifySignature(int prescriptionId, string uhid, DateTime issuedAt, string signature, int doctorId = 0, string contentDigest = "");
         string GenerateQrSvg(string payload, int pixelsPerModule = 4);
         PrescriptionVerificationData GenerateVerificationData(Prescription prescription, string? baseUrl = null);
     }

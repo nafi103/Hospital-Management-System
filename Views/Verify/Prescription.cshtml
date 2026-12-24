@@ -190,8 +190,8 @@
                     <i class="bi bi-shield-x"></i>
                 </div>
                 <div>
-                    <h4 class="mb-0 fw-bold text-danger">Digital Verification Failed</h4>
-                    <small class="text-muted">Cryptographic authenticity could not be established</small>
+                    <h4 class="mb-0 fw-bold text-danger">@(Model.IsRevoked ? "Prescription Revoked / No Longer Valid" : "Digital Verification Failed")</h4>
+                    <small class="text-muted">@(Model.IsRevoked ? "This prescription has been cancelled or discontinued by the clinician" : "Cryptographic authenticity could not be established")</small>
                 </div>
             </div>
             <div class="p-4 text-center">
@@ -200,13 +200,23 @@
                 </div>
                 <h5 class="fw-bold text-danger mb-2">@Model.ErrorMessage</h5>
                 <p class="text-muted mb-4 max-w-600 mx-auto">
-                    The presented HMAC-SHA256 signature does not match the central hospital cryptographic registry. 
-                    The prescription record may have been altered or issued outside authorized authority.
-                    <strong>Do not dispense medications against an unverified prescription.</strong>
+                    @if (Model.IsRevoked)
+                    {
+                        <span>Although the QR signature originated from a real record, its current status in the hospital registry is <strong>@Model.Prescription?.Status</strong>. <strong>Do not dispense medications against this prescription.</strong></span>
+                    }
+                    else
+                    {
+                        <span>The presented HMAC-SHA256 signature does not match the central hospital cryptographic registry. The prescription record may have been altered or issued outside authorized authority. <strong>Do not dispense medications against an unverified prescription.</strong></span>
+                    }
                 </p>
                 <div class="bg-surface-sunken p-3 rounded font-mono-data small text-break text-start mb-4 border">
                     <div><span class="text-muted">Prescription ID:</span> <strong>#@Model.PrescriptionId</strong></div>
                     <div><span class="text-muted">Claimed UHID:</span> <strong>@Model.Uhid</strong></div>
+                    @if (Model.IsRevoked && Model.Prescription != null)
+                    {
+                        <div><span class="text-muted">Patient:</span> <strong>@(Model.IsAuthorizedForFullDetails ? (Model.Prescription.Patient?.FullName ?? "N/A") : Model.MaskedPatientName)</strong></div>
+                        <div><span class="text-muted">Status:</span> <span class="badge bg-danger">@Model.Prescription.Status</span></div>
+                    }
                     <div><span class="text-muted">Presented Digest:</span> <span class="text-danger">@Model.Signature</span></div>
                 </div>
                 <div class="d-flex justify-content-center gap-2">
@@ -247,7 +257,7 @@
                 <div class="alert alert-success bg-opacity-10 border border-success-subtle d-flex align-items-center mb-4 py-2 px-3">
                     <i class="bi bi-lock-fill text-success fs-4 me-3"></i>
                     <div class="small">
-                        <strong>Tamper-Evident Ledger Integrity:</strong> This prescription payload corresponds bit-for-bit with the cryptographic hash generated upon consultation sign-off by the licensed attending physician.
+                        <strong>Tamper-Evident Ledger Integrity:</strong> This HMAC-SHA256 signature binds the prescription ID, patient UHID, prescribing doctor, issue timestamp, and the exact medication regimen (medicines, quantities, doses, routes, and durations).
                     </div>
                 </div>
 
@@ -256,12 +266,23 @@
                     <div class="col-sm-6">
                         <div class="p-3 rounded bg-surface-sunken border h-100">
                             <span class="text-muted small text-uppercase fw-bold d-block mb-1" style="font-size: 0.7rem;">Verified Patient</span>
-                            <div class="fs-5 fw-bold text-strong mb-1">@(rx.Patient?.FullName ?? "N/A")</div>
-                            <div class="d-flex flex-wrap gap-2 align-items-center small text-muted">
-                                <span class="uhid-badge">@(rx.Patient?.Uhid ?? Model.Uhid)</span>
-                                <span>@(rx.Patient?.Gender ?? "N/A")</span>
-                                <span>DOB: @(rx.Patient?.DateOfBirth.ToString("MMM dd, yyyy") ?? "N/A")</span>
-                            </div>
+                            @if (Model.IsAuthorizedForFullDetails)
+                            {
+                                <div class="fs-5 fw-bold text-strong mb-1">@(rx.Patient?.FullName ?? "N/A")</div>
+                                <div class="d-flex flex-wrap gap-2 align-items-center small text-muted">
+                                    <span class="uhid-badge">@(rx.Patient?.Uhid ?? Model.Uhid)</span>
+                                    <span>@(rx.Patient?.Gender ?? "N/A")</span>
+                                    <span>DOB: @(rx.Patient?.DateOfBirth.ToString("MMM dd, yyyy") ?? "N/A")</span>
+                                </div>
+                            }
+                            else
+                            {
+                                <div class="fs-5 fw-bold text-strong mb-1">@Model.MaskedPatientName</div>
+                                <div class="d-flex flex-wrap gap-2 align-items-center small text-muted">
+                                    <span class="uhid-badge">@Model.MaskedUhid</span>
+                                    <span class="badge bg-secondary bg-opacity-10 text-muted"><i class="bi bi-eye-slash me-1"></i>Privacy Masked</span>
+                                </div>
+                            }
                         </div>
                     </div>
                     <div class="col-sm-6">
@@ -278,55 +299,69 @@
                     </div>
                 </div>
 
-                <!-- Prescribed Medications Table -->
-                <h5 class="fw-bold mb-3 text-strong d-flex align-items-center gap-2">
-                    <i class="bi bi-capsule text-primary"></i>
-                    <span>Authorized Regimens</span>
-                </h5>
-                <div class="table-responsive mb-4">
-                    <table class="table table-bordered table-striped align-middle mb-0">
-                        <thead class="table-light">
-                            <tr>
-                                <th style="width: 45px;">#</th>
-                                <th>Medication &amp; Strength</th>
-                                <th>Generic Name</th>
-                                <th>Regimen &amp; Instructions</th>
-                                <th class="text-center" style="width: 90px;">Quantity</th>
-                            </tr>
-                        </thead>
-                        <tbody>
-                            @if (rx.PrescriptionItems != null && rx.PrescriptionItems.Any())
-                            {
-                                int idx = 1;
-                                foreach (var item in rx.PrescriptionItems)
+                @if (Model.IsAuthorizedForFullDetails)
+                {
+                    <!-- Prescribed Medications Table -->
+                    <h5 class="fw-bold mb-3 text-strong d-flex align-items-center gap-2">
+                        <i class="bi bi-capsule text-primary"></i>
+                        <span>Authorized Regimens</span>
+                    </h5>
+                    <div class="table-responsive mb-4">
+                        <table class="table table-bordered table-striped align-middle mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th style="width: 45px;">#</th>
+                                    <th>Medication &amp; Strength</th>
+                                    <th>Generic Name</th>
+                                    <th>Regimen &amp; Instructions</th>
+                                    <th class="text-center" style="width: 90px;">Quantity</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @if (rx.PrescriptionItems != null && rx.PrescriptionItems.Any())
+                                {
+                                    int idx = 1;
+                                    foreach (var item in rx.PrescriptionItems)
+                                    {
+                                        <tr>
+                                            <td class="font-mono-data text-muted">@(idx++)</td>
+                                            <td>
+                                                <div class="fw-bold text-strong">@(item.Medicine?.Name ?? "Item #" + item.MedicineId)</div>
+                                                @if (!string.IsNullOrWhiteSpace(item.Medicine?.Strength))
+                                                {
+                                                    <small class="badge bg-secondary bg-opacity-10 text-muted font-mono-data">@item.Medicine.Strength</small>
+                                                }
+                                            </td>
+                                            <td class="text-muted small">@(item.Medicine?.GenericName ?? "N/A")</td>
+                                            <td>
+                                                <div class="fw-bold font-mono-data">@item.DoseDisplay @(item.DurationDays.HasValue ? $"({item.DurationDays} days)" : "")</div>
+                                                <small class="text-muted">@(string.IsNullOrWhiteSpace(item.Instructions) ? $"Route: {item.Route}" : $"{item.Instructions} &bull; Route: {item.Route}")</small>
+                                            </td>
+                                            <td class="text-center font-mono-data fw-bold">@item.Quantity</td>
+                                        </tr>
+                                    }
+                                }
+                                else
                                 {
                                     <tr>
-                                        <td class="font-mono-data text-muted">@(idx++)</td>
-                                        <td>
-                                            <div class="fw-bold text-strong">@(item.Medicine?.Name ?? "Item #" + item.MedicineId)</div>
-                                            @if (!string.IsNullOrWhiteSpace(item.Medicine?.Strength))
-                                            {
-                                                <small class="badge bg-secondary bg-opacity-10 text-muted font-mono-data">@item.Medicine.Strength</small>
-                                            }
-                                        </td>
-                                        <td class="text-muted small">@(item.Medicine?.GenericName ?? "N/A")</td>
-                                        <td>
-                                            <div class="fw-bold font-mono-data">@item.DoseDisplay @(item.DurationDays.HasValue ? $"({item.DurationDays} days)" : "")</div>
-                                            <small class="text-muted">@(string.IsNullOrWhiteSpace(item.Instructions) ? $"Route: {item.Route}" : $"{item.Instructions} &bull; Route: {item.Route}")</small>
-                                        </td>
-                                        <td class="text-center font-mono-data fw-bold">@item.Quantity</td>
+                                        <td colspan="5" class="text-center text-muted py-3">No medication line items recorded.</td>
                                     </tr>
                                 }
-                            }
-                            else
-                            {
-                                <tr>
-                                    <td colspan="5" class="text-center text-muted py-3">No medication line items recorded.</td>
-                                </tr>
-                            }
-                        </tbody>
-                    </table>
-                </div>
+                            </tbody>
+                        </table>
+                    </div>
+                }
+                else
+                {
+                    <div class="alert alert-info bg-opacity-10 border border-info-subtle d-flex align-items-center mb-4">
+                        <i class="bi bi-shield-lock text-info fs-4 me-3"></i>
+                        <div class="small">
+                            <strong>Patient Privacy Protection:</strong> This authentic prescription contains <strong>@(rx.PrescriptionItems?.Count ?? 0) authorized medication item(s)</strong>.
+                            Personal details (full name, DOB, full UHID) and specific drug regimens are masked for anonymous verification.
+                            <a asp-controller="Auth" asp-action="Login" class="fw-semibold text-decoration-none">Sign in</a> as authorized hospital staff or the patient to inspect full details.
+                        </div>
+                    </div>
+                }
 
                 <!-- Cryptographic Block Stamp -->
                 <div class="p-3 rounded bg-surface-sunken border font-mono-data small mb-4">
@@ -363,9 +398,12 @@
                                 <i class="bi bi-cart-check me-1"></i> Open Dispense Desk
                             </a>
                         }
-                        <a asp-controller="Prescriptions" asp-action="Print" asp-route-id="@rx.Id" target="_blank" class="btn btn-outline-dark">
-                            <i class="bi bi-printer me-1"></i> Print Formal Document
-                        </a>
+                        @if (Model.IsAuthorizedForFullDetails)
+                        {
+                            <a asp-controller="Prescriptions" asp-action="Print" asp-route-id="@rx.Id" target="_blank" class="btn btn-outline-dark">
+                                <i class="bi bi-printer me-1"></i> Print Formal Document
+                            </a>
+                        }
                     </div>
                 </div>
             </div>

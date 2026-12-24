@@ -136,5 +136,69 @@ namespace HospitalManagementSystem.Tests
             Assert.Equal(tx2.Id, report.TamperedRowId);
             Assert.Contains("Broken chain link", report.FailureReason);
         }
+
+        [Fact]
+        public async Task StampTransaction_TruncatesSubMicrosecondTicks_MatchesMicrosecondRoundTrip()
+        {
+            var (context, service, bill) = await SetupAsync();
+
+            // Simulate a DateTime.UtcNow value with a non-zero 100ns tick digit (e.g. ends in ...1234567)
+            var withSubMicrosecond = new DateTime(2026, 12, 24, 10, 30, 15, DateTimeKind.Utc).AddTicks(1234567);
+
+            var tx = new PaymentTransaction
+            {
+                BillId = bill.Id,
+                Amount = 250m,
+                PaymentMethod = "Cash",
+                TransactionId = "TX-TICK",
+                TransactionDate = withSubMicrosecond,
+                Notes = "Microsecond precision test"
+            };
+            await service.StampTransactionAsync(tx);
+            Assert.Equal(0, tx.TransactionDate.Ticks % 10);
+
+            context.PaymentTransactions.Add(tx);
+            await context.SaveChangesAsync();
+
+            var report = await service.VerifyLedgerAsync();
+            Assert.True(report.IsValid);
+            Assert.Equal(1, report.VerifiedTransactions);
+        }
+
+        [Fact]
+        public async Task VerifyLedger_NotesTamper_DetectsTamper()
+        {
+            var (context, service, bill) = await SetupAsync();
+
+            var tx = new PaymentTransaction
+            {
+                BillId = bill.Id,
+                Amount = 500m,
+                PaymentMethod = "bKash",
+                TransactionId = "TX-NOTES",
+                TransactionDate = DateTime.UtcNow,
+                Notes = "Original receipt note"
+            };
+            await service.StampTransactionAsync(tx);
+            context.PaymentTransactions.Add(tx);
+            await context.SaveChangesAsync();
+
+            tx.Notes = "Altered receipt note";
+            await context.SaveChangesAsync();
+
+            var report = await service.VerifyLedgerAsync();
+            Assert.False(report.IsValid);
+            Assert.Equal(tx.Id, report.TamperedRowId);
+            Assert.Contains("Data tamper detected", report.FailureReason);
+        }
+
+        [Fact]
+        public void ComputeSha256_CanonicalFraming_PreventsDelimiterInjection()
+        {
+            var dt = new DateTime(2026, 12, 24, 10, 0, 0, DateTimeKind.Utc);
+            var h1 = PaymentTransaction.ComputeSha256("GENESIS", 1, 100m, "Cash|TX", "1", 0, dt, "");
+            var h2 = PaymentTransaction.ComputeSha256("GENESIS", 1, 100m, "Cash", "TX|1", 0, dt, "");
+            Assert.NotEqual(h1, h2);
+        }
     }
 }

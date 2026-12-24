@@ -14,6 +14,7 @@ namespace HospitalManagementSystem.Services
         private readonly ILogger<LedgerIntegrityService> _logger;
 
         public const string GenesisHash = "0000000000000000000000000000000000000000000000000000000000000000";
+        public const long LedgerLockKey = 994201;
 
         public LedgerIntegrityService(ApplicationDbContext context, ILogger<LedgerIntegrityService> logger)
         {
@@ -23,6 +24,18 @@ namespace HospitalManagementSystem.Services
 
         public async Task StampTransactionAsync(PaymentTransaction transaction, CancellationToken ct = default)
         {
+            // Truncate timestamp to UTC microseconds BEFORE hashing so PostgreSQL timestamptz
+            // round-trips identically without 100ns tick truncation mismatches.
+            transaction.TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(transaction.TransactionDate);
+
+            // Serialize hash-chain appends across concurrent payments targeting different bills.
+            // Bill.Version (xmin) only conflicts when two transactions hit the same Bill row.
+            if (_context.Database.CurrentTransaction != null &&
+                _context.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true)
+            {
+                await _context.Database.ExecuteSqlRawAsync($"SELECT pg_advisory_xact_lock({LedgerLockKey})", ct);
+            }
+
             // Find latest recorded transaction in the chain
             var latest = await _context.PaymentTransactions
                 .OrderByDescending(t => t.Id)

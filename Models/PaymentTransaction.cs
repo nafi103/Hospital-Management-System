@@ -32,7 +32,7 @@ namespace HospitalManagementSystem.Models
         [ForeignKey("ProcessedById")]
         public User? ProcessedBy { get; set; }
 
-        public DateTime TransactionDate { get; set; } = DateTime.UtcNow;
+        public DateTime TransactionDate { get; set; } = TruncateToMicrosecondsUtc(DateTime.UtcNow);
 
         [StringLength(255)]
         public string? Notes { get; set; }
@@ -43,18 +43,47 @@ namespace HospitalManagementSystem.Models
         [StringLength(64)]
         public string? RowHash { get; set; }
 
-        public static string ComputeSha256(string? previousHash, int billId, decimal amount, string paymentMethod, string? transactionId, int? processedById, DateTime transactionDate)
+        public static DateTime TruncateToMicrosecondsUtc(DateTime dateTime)
         {
-            var raw = FormattableString.Invariant($"{previousHash ?? "GENESIS"}|{billId}|{amount:0.00}|{paymentMethod}|{transactionId ?? ""}|{processedById ?? 0}|{transactionDate:O}");
-            using var sha = System.Security.Cryptography.SHA256.Create();
-            var bytes = System.Text.Encoding.UTF8.GetBytes(raw);
-            var hashBytes = sha.ComputeHash(bytes);
+            var utc = dateTime.Kind switch
+            {
+                DateTimeKind.Utc => dateTime,
+                DateTimeKind.Local => dateTime.ToUniversalTime(),
+                _ => DateTime.SpecifyKind(dateTime, DateTimeKind.Utc)
+            };
+            return new DateTime(utc.Ticks - (utc.Ticks % 10), DateTimeKind.Utc);
+        }
+
+        public static string ComputeSha256(
+            string? previousHash,
+            int billId,
+            decimal amount,
+            string paymentMethod,
+            string? transactionId,
+            int? processedById,
+            DateTime transactionDate,
+            string? notes = null)
+        {
+            var normalizedDate = TruncateToMicrosecondsUtc(transactionDate);
+            var canonicalPayload = System.Text.Json.JsonSerializer.Serialize(new object?[]
+            {
+                previousHash ?? "GENESIS",
+                billId,
+                amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture),
+                paymentMethod ?? string.Empty,
+                transactionId ?? string.Empty,
+                processedById ?? 0,
+                normalizedDate.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ", System.Globalization.CultureInfo.InvariantCulture),
+                notes ?? string.Empty
+            });
+            var bytes = System.Text.Encoding.UTF8.GetBytes(canonicalPayload);
+            var hashBytes = System.Security.Cryptography.SHA256.HashData(bytes);
             return Convert.ToHexStringLower(hashBytes);
         }
 
         public string ComputeCurrentHash(string? prevHash = null)
         {
-            return ComputeSha256(prevHash ?? PreviousHash, BillId, Amount, PaymentMethod, TransactionId, ProcessedById, TransactionDate);
+            return ComputeSha256(prevHash ?? PreviousHash, BillId, Amount, PaymentMethod, TransactionId, ProcessedById, TransactionDate, Notes);
         }
     }
 }

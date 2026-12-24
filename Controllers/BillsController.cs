@@ -309,7 +309,7 @@ namespace HospitalManagementSystem.Controllers
                     Amount = PaymentAmount,
                     PaymentMethod = string.IsNullOrWhiteSpace(paymentMethod) ? "Cash" : paymentMethod.Trim(),
                     ProcessedById = cashierId,
-                    TransactionDate = DateTime.UtcNow,
+                    TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(DateTime.UtcNow),
                     Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim()
                 };
 

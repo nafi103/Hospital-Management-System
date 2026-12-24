@@ -572,60 +572,60 @@ namespace HospitalManagementSystem.Services
             var mizanHistorical = admissionsByPatient["mizan"].First(a => a.DischargeDate.HasValue);
             var mizanBill = await BuildBillAsync(mizanHistorical, paidAmount: 0);
 
-            // Seed cryptographic hash-chained PaymentTransaction ledger records
-            string prevHash = LedgerIntegrityService.GenesisHash;
-
-            var abdulTx = new PaymentTransaction
-            {
-                Bill = abdulBill,
-                Amount = abdulBill.NetTotal,
-                PaymentMethod = "Cash",
-                TransactionId = "CASH-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
-                TransactionDate = now.AddHours(-4),
-                Notes = "Discharge settlement (Cash)",
-                PreviousHash = prevHash
-            };
-            abdulTx.RowHash = abdulTx.ComputeCurrentHash(prevHash);
-            prevHash = abdulTx.RowHash;
-            abdulBill.PaymentTransactions.Add(abdulTx);
-            abdulBill.RecalculateTotals();
-
-            var rupaTx = new PaymentTransaction
-            {
-                Bill = rupaBill,
-                Amount = rupaBill.NetTotal,
-                PaymentMethod = "bKash",
-                TransactionId = "TRX" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
-                TransactionDate = now.AddHours(-2),
-                Notes = "Online checkout via bKash",
-                PreviousHash = prevHash
-            };
-            rupaTx.RowHash = rupaTx.ComputeCurrentHash(prevHash);
-            prevHash = rupaTx.RowHash;
-            rupaBill.PaymentTransactions.Add(rupaTx);
-            rupaBill.RecalculateTotals();
-
-            var mizanAmount = Math.Round(mizanBill.NetTotal * 0.4m, 2);
-            var mizanTx = new PaymentTransaction
-            {
-                Bill = mizanBill,
-                Amount = mizanAmount,
-                PaymentMethod = "Card",
-                TransactionId = "POS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
-                TransactionDate = now.AddMinutes(-45),
-                Notes = "Interim deposit (POS Card)",
-                PreviousHash = prevHash
-            };
-            mizanTx.RowHash = mizanTx.ComputeCurrentHash(prevHash);
-            mizanBill.PaymentTransactions.Add(mizanTx);
-            mizanBill.RecalculateTotals();
-
             // Unpaid: three currently-active admissions, mid-stay.
             await BuildBillAsync(admissionsByPatient["rahim"].First(a => !a.DischargeDate.HasValue), paidAmount: 0);
             await BuildBillAsync(admissionsByPatient["fatema"].First(a => !a.DischargeDate.HasValue), paidAmount: 0);
             await BuildBillAsync(admissionsByPatient["karim"].First(a => !a.DischargeDate.HasValue), paidAmount: 0);
 
+            // Persist bills first so real BillIds exist before hashing PaymentTransactions.
             await _context.SaveChangesAsync();
+
+            // Seed cryptographic hash-chained PaymentTransaction ledger records sequentially
+            // so PostgreSQL assigns monotonically increasing Ids matching chain link order.
+            var ledgerService = new LedgerIntegrityService(_context, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerIntegrityService>.Instance);
+
+            async Task AppendSeededPaymentAsync(Bill bill, decimal amount, string method, string txId, DateTime txDate, string notes)
+            {
+                var tx = new PaymentTransaction
+                {
+                    BillId = bill.Id,
+                    Amount = amount,
+                    PaymentMethod = method,
+                    TransactionId = txId,
+                    TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(txDate),
+                    Notes = notes
+                };
+                await ledgerService.StampTransactionAsync(tx);
+                _context.PaymentTransactions.Add(tx);
+                await _context.SaveChangesAsync();
+
+                bill.RecalculateTotals();
+                await _context.SaveChangesAsync();
+            }
+
+            await AppendSeededPaymentAsync(
+                abdulBill,
+                abdulBill.NetTotal,
+                "Cash",
+                "CASH-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+                now.AddHours(-4),
+                "Discharge settlement (Cash)");
+
+            await AppendSeededPaymentAsync(
+                rupaBill,
+                rupaBill.NetTotal,
+                "bKash",
+                "TRX" + Guid.NewGuid().ToString("N")[..10].ToUpperInvariant(),
+                now.AddHours(-2),
+                "Online checkout via bKash");
+
+            await AppendSeededPaymentAsync(
+                mizanBill,
+                Math.Round(mizanBill.NetTotal * 0.4m, 2),
+                "Card",
+                "POS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+                now.AddMinutes(-45),
+                "Interim deposit (POS Card)");
         }
 
         private sealed record AppointmentSpec(string PatientKey, int DoctorSlot, AppointmentStatus Status, int MinutesAgo, string Reason);
