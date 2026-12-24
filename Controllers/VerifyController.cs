@@ -94,10 +94,20 @@ namespace HospitalManagementSystem.Controllers
                 return false;
             }
 
-            return await _context.Patients
+            var callerPatientId = await _context.Patients
                 .AsNoTracking()
-                .AnyAsync(p => p.Id == prescription.PatientId &&
-                    (p.UserId == userId || (p.GuardianPatient != null && p.GuardianPatient.UserId == userId)));
+                .Where(p => p.UserId == userId)
+                .Select(p => (int?)p.Id)
+                .FirstOrDefaultAsync();
+
+            if (!callerPatientId.HasValue)
+            {
+                return false;
+            }
+
+            return prescription.PatientId == callerPatientId.Value
+                || await _context.Patients.AsNoTracking()
+                    .AnyAsync(p => p.Id == prescription.PatientId && p.GuardianPatientId == callerPatientId.Value);
         }
 
         [HttpGet]

@@ -120,6 +120,10 @@ namespace HospitalManagementSystem.Controllers
             {
                 ModelState.AddModelError("", "At least one billing line item is required.");
             }
+            else if (BillItems.Any(i => i.Amount <= 0))
+            {
+                ModelState.AddModelError("", "All billing line item amounts must be greater than zero.");
+            }
 
             var subtotal = BillItems?.Sum(i => i.Amount) ?? 0;
             if (bill.DiscountAmount < 0)

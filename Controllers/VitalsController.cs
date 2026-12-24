@@ -53,7 +53,7 @@ namespace HospitalManagementSystem.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Create(
-            [Bind("AppointmentId,PatientId,SystolicBp,DiastolicBp,HeartRate,Spo2,Temperature,RespiratoryRate,OnSupplementalOxygen,Consciousness,BloodSugar")] PatientVital vital)
+            [Bind("AppointmentId,SystolicBp,DiastolicBp,HeartRate,Spo2,Temperature,RespiratoryRate,OnSupplementalOxygen,Consciousness,BloodSugar")] PatientVital vital)
         {
             ModelState.Remove("Patient");
             ModelState.Remove("Appointment");
@@ -70,6 +70,9 @@ namespace HospitalManagementSystem.Controllers
             {
                 return Forbid();
             }
+
+            // Always derive PatientId server-side from the verified appointment (prevents cross-patient tampering)
+            vital.PatientId = appointment.PatientId;
 
             // Clinical range boundary checks
             if (vital.SystolicBp < 40 || vital.SystolicBp > 260)

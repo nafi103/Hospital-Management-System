@@ -66,9 +66,23 @@ namespace HospitalManagementSystem.Controllers
             if (User.IsInRole("Patient"))
             {
                 var userIdClaim = User.FindFirst("UserId")?.Value;
-                var isOwner = int.TryParse(userIdClaim, out int userId)
-                    && await _context.Patients.AnyAsync(p => p.Id == prescription.PatientId && p.UserId == userId);
-                if (!isOwner)
+                var isOwnerOrGuardian = false;
+                if (int.TryParse(userIdClaim, out int userId))
+                {
+                    var callerPatientId = await _context.Patients
+                        .AsNoTracking()
+                        .Where(p => p.UserId == userId)
+                        .Select(p => (int?)p.Id)
+                        .FirstOrDefaultAsync();
+
+                    if (callerPatientId.HasValue)
+                    {
+                        isOwnerOrGuardian = prescription.PatientId == callerPatientId.Value
+                            || await _context.Patients.AsNoTracking()
+                                .AnyAsync(p => p.Id == prescription.PatientId && p.GuardianPatientId == callerPatientId.Value);
+                    }
+                }
+                if (!isOwnerOrGuardian)
                 {
                     return Forbid();
                 }
@@ -250,15 +264,34 @@ namespace HospitalManagementSystem.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Doctor")]
-        public async Task<IActionResult> Create([Bind("PatientId,DoctorId,AppointmentId,Notes,ChiefComplaints,Diagnosis,SafetyOverrideReason")] Prescription prescription, List<PrescriptionItem> PrescriptionItems)
+        public async Task<IActionResult> Create([Bind("PatientId,AppointmentId,Notes,ChiefComplaints,Diagnosis,SafetyOverrideReason")] Prescription prescription, List<PrescriptionItem> PrescriptionItems)
         {
             ModelState.Remove("Patient");
             ModelState.Remove("Doctor");
             ModelState.Remove("PrescriptionItems");
 
-            // Deduplication safety check: each medicine can only be prescribed once per prescription
+            // Always derive prescribing DoctorId from authenticated claim (prevents doctor impersonation)
+            var authenticatedDoctorClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
+            if (!int.TryParse(authenticatedDoctorClaim, out int authenticatedDoctorId) || authenticatedDoctorId <= 0)
+            {
+                return Forbid();
+            }
+            prescription.DoctorId = authenticatedDoctorId;
+
+            if (!await _context.Patients.AnyAsync(p => p.Id == prescription.PatientId))
+            {
+                ModelState.AddModelError(nameof(prescription.PatientId), "Selected patient does not exist.");
+            }
+
+            // Validate item quantities and deduplication safety check
+            var medicineLookup = new Dictionary<int, Medicine>();
             if (PrescriptionItems != null && PrescriptionItems.Count > 0)
             {
+                if (PrescriptionItems.Any(i => i.Quantity <= 0 || i.Quantity > 10000))
+                {
+                    ModelState.AddModelError("", "Each medicine quantity must be between 1 and 10,000.");
+                }
+
                 var duplicateIds = PrescriptionItems
                     .GroupBy(i => i.MedicineId)
                     .Where(g => g.Count() > 1)
@@ -268,6 +301,16 @@ namespace HospitalManagementSystem.Controllers
                 if (duplicateIds.Count > 0)
                 {
                     ModelState.AddModelError("", "Duplicate medicine items detected. Each medicine may only be prescribed once per prescription.");
+                }
+
+                var requestedMedIds = PrescriptionItems.Select(i => i.MedicineId).Distinct().ToList();
+                medicineLookup = await _context.Medicines
+                    .Where(m => requestedMedIds.Contains(m.Id))
+                    .ToDictionaryAsync(m => m.Id);
+
+                if (medicineLookup.Count != requestedMedIds.Count)
+                {
+                    ModelState.AddModelError("", "One or more selected medicines do not exist in the formulary.");
                 }
             }
 
@@ -298,12 +341,9 @@ namespace HospitalManagementSystem.Controllers
 
                     foreach (var item in PrescriptionItems)
                     {
-                        var medicine = await _context.Medicines.FindAsync(item.MedicineId);
-                        if (medicine != null)
-                        {
-                            item.UnitPrice = medicine.UnitPrice; // Lock in the price at time of prescribing
-                            prescription.PrescriptionItems.Add(item);
-                        }
+                        var medicine = medicineLookup[item.MedicineId];
+                        item.UnitPrice = medicine.UnitPrice; // Lock in the price at time of prescribing
+                        prescription.PrescriptionItems.Add(item);
                     }
 
                     _context.Add(prescription);
@@ -402,9 +442,23 @@ namespace HospitalManagementSystem.Controllers
             if (User.IsInRole("Patient"))
             {
                 var userIdClaim = User.FindFirst("UserId")?.Value;
-                var isOwner = int.TryParse(userIdClaim, out int userId)
-                    && await _context.Patients.AnyAsync(p => p.Id == prescription.PatientId && p.UserId == userId);
-                if (!isOwner)
+                var isOwnerOrGuardian = false;
+                if (int.TryParse(userIdClaim, out int userId))
+                {
+                    var callerPatientId = await _context.Patients
+                        .AsNoTracking()
+                        .Where(p => p.UserId == userId)
+                        .Select(p => (int?)p.Id)
+                        .FirstOrDefaultAsync();
+
+                    if (callerPatientId.HasValue)
+                    {
+                        isOwnerOrGuardian = prescription.PatientId == callerPatientId.Value
+                            || await _context.Patients.AsNoTracking()
+                                .AnyAsync(p => p.Id == prescription.PatientId && p.GuardianPatientId == callerPatientId.Value);
+                    }
+                }
+                if (!isOwnerOrGuardian)
                 {
                     return Forbid();
                 }

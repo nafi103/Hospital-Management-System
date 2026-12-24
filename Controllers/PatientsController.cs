@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using System.Security.Claims;
 
@@ -10,18 +11,19 @@ namespace HospitalManagementSystem.Controllers
     public class PatientsController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IClinicalAccessService _accessService;
 
-        public PatientsController(ApplicationDbContext context)
+        public PatientsController(ApplicationDbContext context, IClinicalAccessService accessService)
         {
             _context = context;
+            _accessService = accessService;
         }
 
         // GET: Patients
         [Authorize(Roles = "Admin,Receptionist,Doctor")]
         public async Task<IActionResult> Index(string searchString)
         {
-            var patients = from p in _context.Patients
-                           select p;
+            var patients = _accessService.ScopePatientsForUser(_context.Patients.AsQueryable(), User);
 
             if (!String.IsNullOrEmpty(searchString))
             {
@@ -38,7 +40,7 @@ namespace HospitalManagementSystem.Controllers
         [HttpGet]
         public async Task<IActionResult> Search(string q)
         {
-            var query = _context.Patients.AsQueryable();
+            var query = _accessService.ScopePatientsForUser(_context.Patients.AsQueryable(), User);
 
             if (!string.IsNullOrEmpty(q))
             {
@@ -81,37 +83,10 @@ namespace HospitalManagementSystem.Controllers
             }
 
             // Verify clinical care relationship if the caller is a Doctor or Assistant
-            if (User.IsInRole("Doctor") || User.IsInRole("Assistant"))
+            if ((User.IsInRole("Doctor") || User.IsInRole("Assistant"))
+                && !await _accessService.CanAccessPatientAsync(User, id.Value))
             {
-                int? effectiveDoctorId = null;
-                if (User.IsInRole("Doctor"))
-                {
-                    var userIdClaim = User.FindFirst("UserId")?.Value;
-                    if (int.TryParse(userIdClaim, out int docId)) effectiveDoctorId = docId;
-                }
-                else if (User.IsInRole("Assistant"))
-                {
-                    var asstDocClaim = User.FindFirst("AssignedDoctorId")?.Value;
-                    if (int.TryParse(asstDocClaim, out int docId)) effectiveDoctorId = docId;
-                }
-
-                if (effectiveDoctorId.HasValue)
-                {
-                    var docId = effectiveDoctorId.Value;
-                    var hasCareRelationship = await _context.Appointments.AnyAsync(a => a.PatientId == id && a.DoctorId == docId)
-                        || await _context.Admissions.AnyAsync(a => a.PatientId == id && a.AdmittingDoctorId == docId)
-                        || await _context.MedicalRecords.AnyAsync(m => m.PatientId == id && m.DoctorId == docId)
-                        || await _context.Prescriptions.AnyAsync(p => p.PatientId == id && p.DoctorId == docId);
-
-                    if (!hasCareRelationship)
-                    {
-                        return Forbid();
-                    }
-                }
-                else
-                {
-                    return Forbid();
-                }
+                return Forbid();
             }
 
             ViewBag.KnownAllergens = await _context.Medicines
@@ -437,7 +412,7 @@ namespace HospitalManagementSystem.Controllers
         // registration time).
         [HttpPost]
         [ValidateAntiForgeryToken]
-        [Authorize(Roles = "Assistant,Admin,Receptionist")]
+        [Authorize(Roles = "Admin,Receptionist")]
         public async Task<IActionResult> IssueLogin(int id)
         {
             var patient = await _context.Patients.FindAsync(id);
@@ -527,13 +502,7 @@ namespace HospitalManagementSystem.Controllers
         private static string GenerateTempPassword()
         {
             const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789";
-            var bytes = System.Security.Cryptography.RandomNumberGenerator.GetBytes(10);
-            var result = new char[10];
-            for (var i = 0; i < result.Length; i++)
-            {
-                result[i] = chars[bytes[i] % chars.Length];
-            }
-            return new string(result);
+            return System.Security.Cryptography.RandomNumberGenerator.GetString(chars, 12);
         }
     }
 }

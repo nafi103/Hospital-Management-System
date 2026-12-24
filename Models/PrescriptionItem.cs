@@ -16,6 +16,7 @@ namespace HospitalManagementSystem.Models
         public int MedicineId { get; set; }
         public Medicine? Medicine { get; set; }
 
+        [Range(1, 10000, ErrorMessage = "Quantity must be between 1 and 10,000.")]
         public int Quantity { get; set; }
         public decimal UnitPrice { get; set; }
 

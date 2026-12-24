@@ -6,6 +6,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Hubs;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -130,7 +131,7 @@ namespace HospitalManagementSystem.Tests.Security
         {
             // Arrange: Seeded context with unassigned assistant
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PatientsController(context);
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateUnassignedAssistant(assistantId: 21));
 
             // Act: Attempt to access patient details
@@ -145,7 +146,7 @@ namespace HospitalManagementSystem.Tests.Security
         {
             // Arrange: Seeded context with unassigned assistant
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PatientsController(context);
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateUnassignedAssistant(assistantId: 21));
 
             // Act: Attempt to edit patient
@@ -176,7 +177,7 @@ namespace HospitalManagementSystem.Tests.Security
             await context.SaveChangesAsync();
 
             // Act: Assistant Anna (AssignedDoctorId: 10) accesses Patient 100 details
-            var controller = new PatientsController(context);
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAssistant(assistantId: 20, assignedDoctorId: 10));
 
             var result = await controller.Details(100);
@@ -238,6 +239,73 @@ namespace HospitalManagementSystem.Tests.Security
 
             Assert.IsType<ForbidResult>(await controller.Index());
             Assert.IsType<ForbidResult>(controller.Create());
+        }
+
+        [Fact]
+        public async Task Vitals_Create_IgnoresTamperedPatientId_UsesAppointmentPatient()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            context.Appointments.Add(new Appointment
+            {
+                Id = 400,
+                PatientId = 100, // Real patient on appointment
+                DoctorId = 10,   // Dr Alice
+                AppointmentDatetime = DateTime.UtcNow.AddMinutes(15),
+                EndTime = DateTime.UtcNow.AddMinutes(30),
+                Status = AppointmentStatus.Scheduled,
+                ReasonForVisit = "Checkup",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var controller = new VitalsController(context);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAssistant(assistantId: 20, assignedDoctorId: 10));
+
+            var vital = new PatientVital
+            {
+                AppointmentId = 400,
+                PatientId = 101, // Tampered wrong patient!
+                SystolicBp = 120,
+                DiastolicBp = 80,
+                HeartRate = 72,
+                RespiratoryRate = 16,
+                Spo2 = 98m,
+                Temperature = 36.6m
+            };
+
+            var result = await controller.Create(vital);
+            Assert.IsType<RedirectToActionResult>(result);
+
+            var saved = await context.PatientVitals.SingleAsync();
+            Assert.Equal(100, saved.PatientId);
+        }
+
+        [Fact]
+        public async Task Patients_Search_And_Index_ScopeToCareRelationship()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            // Give Dr Alice (10) care relationship ONLY with Patient 100, not 101
+            context.Appointments.Add(new Appointment
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                AppointmentDatetime = DateTime.UtcNow.AddMinutes(30),
+                EndTime = DateTime.UtcNow.AddMinutes(45),
+                Status = AppointmentStatus.Scheduled,
+                ReasonForVisit = "Consult",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
+
+            var indexResult = Assert.IsType<ViewResult>(await controller.Index(""));
+            var listed = Assert.IsAssignableFrom<System.Collections.Generic.List<Patient>>(indexResult.Model);
+            Assert.Single(listed);
+            Assert.Equal(100, listed[0].Id);
         }
     }
 }

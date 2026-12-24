@@ -161,8 +161,10 @@ namespace HospitalManagementSystem.Tests.Security
         [Fact]
         public async Task Prescriptions_Print_CrossPatientAttempt_ReturnsForbid()
         {
-            // Arrange
+            // Arrange: ensure patientB is NOT a dependent of patientA (fixture seeds 101 with GuardianPatientId=100)
             var (context, patientA, patientB) = await SetupTwoPatientsAsync();
+            patientB.GuardianPatientId = null;
+            await context.SaveChangesAsync();
 
             var presB = new Prescription
             {
@@ -224,6 +226,44 @@ namespace HospitalManagementSystem.Tests.Security
             var model = Assert.IsType<Prescription>(viewResult.Model);
             Assert.Equal(502, model.Id);
             Assert.Equal(patientA.Id, model.PatientId);
+        }
+
+        [Fact]
+        public async Task Prescriptions_Print_GuardianCanPrintDependentPrescription()
+        {
+            var (context, patientA, _) = await SetupTwoPatientsAsync();
+            var child = new Patient
+            {
+                Id = 901,
+                Uhid = "PT-CHILD-901",
+                FullName = "Child A",
+                IsChild = true,
+                GuardianPatientId = patientA.Id,
+                Gender = "Male",
+                BloodGroup = "O+",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            var childRx = new Prescription
+            {
+                Id = 503,
+                PatientId = child.Id,
+                DoctorId = 10,
+                Status = PrescriptionStatus.PendingPharmacy,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Patients.Add(child);
+            context.Prescriptions.Add(childRx);
+            await context.SaveChangesAsync();
+
+            var controller = new PrescriptionsController(context);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: patientA.Uhid));
+
+            var result = await controller.Print(503);
+            var viewResult = Assert.IsType<ViewResult>(result);
+            var model = Assert.IsType<Prescription>(viewResult.Model);
+            Assert.Equal(503, model.Id);
         }
 
         [Fact]

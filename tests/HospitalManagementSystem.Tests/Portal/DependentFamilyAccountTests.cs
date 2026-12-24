@@ -101,7 +101,7 @@ namespace HospitalManagementSystem.Tests.Portal
             ApplicationDbContext context,
             ClaimsPrincipal user)
         {
-            var controller = new PatientsController(context);
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
             ControllerTestHelper.SetupController(controller, user);
             return controller;
         }
