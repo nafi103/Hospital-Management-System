@@ -25,6 +25,7 @@ namespace HospitalManagementSystem.Controllers
             var staff = await _context.Users
                 .Include(u => u.Role)
                 .Include(u => u.AssignedDoctor)
+                .Where(u => u.Role.RoleName != "Patient")
                 .OrderBy(u => u.Role.RoleName)
                 .ThenBy(u => u.FullName)
                 .ToListAsync();
@@ -63,9 +64,23 @@ namespace HospitalManagementSystem.Controllers
             }
 
             var role = await _context.Roles.FindAsync(user.RoleId);
-            if (role != null && role.RoleName != "Assistant")
+            if (role == null || role.RoleName == "Patient")
+            {
+                ModelState.AddModelError("RoleId", "Please select a valid staff role.");
+            }
+            else if (role.RoleName != "Assistant")
             {
                 user.AssignedDoctorId = null;
+            }
+            else if (user.AssignedDoctorId.HasValue)
+            {
+                var validDoctor = await _context.Users
+                    .Include(u => u.Role)
+                    .AnyAsync(u => u.Id == user.AssignedDoctorId.Value && u.Role.RoleName == "Doctor");
+                if (!validDoctor)
+                {
+                    ModelState.AddModelError("AssignedDoctorId", "Assigned doctor must be a valid Doctor account.");
+                }
             }
 
             if (ModelState.IsValid)
@@ -101,7 +116,9 @@ namespace HospitalManagementSystem.Controllers
         {
             if (id == null) return NotFound();
 
-            var user = await _context.Users.FindAsync(id);
+            var user = await _context.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == id && u.Role.RoleName != "Patient");
             if (user == null) return NotFound();
 
             await PopulateStaffDropDownsAsync(user.RoleId, user.AssignedDoctorId);
@@ -111,12 +128,12 @@ namespace HospitalManagementSystem.Controllers
         // POST: Staff/Edit/5
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,RoleId,Username,Password,FullName,Category,AssignedDoctorId,CreatedAt")] User user)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,RoleId,Username,Password,FullName,Category,AssignedDoctorId")] User user)
         {
             if (id != user.Id) return NotFound();
 
-            var originalUser = await _context.Users.AsNoTracking().Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == id);
-            if (originalUser == null) return NotFound();
+            var trackedUser = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == id);
+            if (trackedUser == null || trackedUser.Role?.RoleName == "Patient") return NotFound();
 
             ModelState.Remove("Role");
             ModelState.Remove("AssignedDoctor");
@@ -146,13 +163,27 @@ namespace HospitalManagementSystem.Controllers
             }
 
             var role = await _context.Roles.FindAsync(user.RoleId);
-            if (role != null && role.RoleName != "Assistant")
+            if (role == null || role.RoleName == "Patient")
+            {
+                ModelState.AddModelError("RoleId", "Please select a valid staff role.");
+            }
+            else if (role.RoleName != "Assistant")
             {
                 user.AssignedDoctorId = null;
             }
+            else if (user.AssignedDoctorId.HasValue)
+            {
+                var validDoctor = await _context.Users
+                    .Include(u => u.Role)
+                    .AnyAsync(u => u.Id == user.AssignedDoctorId.Value && u.Role.RoleName == "Doctor");
+                if (!validDoctor)
+                {
+                    ModelState.AddModelError("AssignedDoctorId", "Assigned doctor must be a valid Doctor account.");
+                }
+            }
 
             // Prevent sole admin demotion or self-demotion
-            if (originalUser.Role?.RoleName == "Admin" && role?.RoleName != "Admin")
+            if (trackedUser.Role?.RoleName == "Admin" && role?.RoleName != "Admin")
             {
                 var adminCount = await _context.Users.CountAsync(u => u.Role.RoleName == "Admin");
                 if (adminCount <= 1)
@@ -173,24 +204,22 @@ namespace HospitalManagementSystem.Controllers
             {
                 try
                 {
-                    // A blank password field means "keep the current password" - the
-                    // previous version re-hashed unconditionally, so saving the edit form
-                    // with the password field left empty silently replaced every account's
-                    // password with the hash of an empty string.
+                    // Patch only mutable staff properties; preserve CreatedAt
+                    trackedUser.RoleId = user.RoleId;
+                    trackedUser.Username = usernameTrimmed;
+                    trackedUser.FullName = user.FullName;
+                    trackedUser.Category = user.Category;
+                    trackedUser.AssignedDoctorId = user.AssignedDoctorId;
+
+                    // A blank password field means "keep the current password"
                     if (!string.IsNullOrWhiteSpace(user.Password))
                     {
-                        user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(user.Password);
+                        trackedUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(user.Password);
                     }
-                    else
-                    {
-                        user.PasswordHash = originalUser.PasswordHash ?? string.Empty;
-                    }
-                    // Npgsql requires UTC for timestamp with time zone
-                    user.CreatedAt = DateTime.SpecifyKind(user.CreatedAt, DateTimeKind.Utc);
-                    user.UpdatedAt = DateTime.UtcNow;
-                    _context.Update(user);
+                    trackedUser.UpdatedAt = DateTime.UtcNow;
+
                     await _context.SaveChangesAsync();
-                    TempData["SuccessMessage"] = $"Staff member {user.FullName} successfully updated!";
+                    TempData["SuccessMessage"] = $"Staff member {trackedUser.FullName} successfully updated!";
                     return RedirectToAction(nameof(Index));
                 }
                 catch (DbUpdateConcurrencyException)
@@ -216,7 +245,11 @@ namespace HospitalManagementSystem.Controllers
 
         private async Task PopulateStaffDropDownsAsync(int? selectedRoleId = null, int? selectedDoctorId = null)
         {
-            ViewData["RoleId"] = new SelectList(await _context.Roles.OrderBy(r => r.RoleName).ToListAsync(), "Id", "RoleName", selectedRoleId);
+            ViewData["RoleId"] = new SelectList(
+                await _context.Roles.Where(r => r.RoleName != "Patient").OrderBy(r => r.RoleName).ToListAsync(),
+                "Id",
+                "RoleName",
+                selectedRoleId);
 
             var doctors = await _context.Users
                 .Include(u => u.Role)

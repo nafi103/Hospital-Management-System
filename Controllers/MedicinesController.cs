@@ -63,16 +63,25 @@ namespace HospitalManagementSystem.Controllers
         // POST: Medicines/Edit/5
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,Name,GenericName,Strength,TherapeuticClass,UnitPrice,StockQuantity,CreatedAt")] Medicine medicine)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,Name,GenericName,Strength,TherapeuticClass,UnitPrice,StockQuantity")] Medicine medicine)
         {
             if (id != medicine.Id) return NotFound();
+
+            var tracked = await _context.Medicines.FindAsync(id);
+            if (tracked == null) return NotFound();
 
             if (ModelState.IsValid)
             {
                 try
                 {
-                    medicine.UpdatedAt = DateTime.UtcNow;
-                    _context.Update(medicine);
+                    tracked.Name = medicine.Name;
+                    tracked.GenericName = medicine.GenericName;
+                    tracked.Strength = medicine.Strength;
+                    tracked.TherapeuticClass = medicine.TherapeuticClass;
+                    tracked.UnitPrice = medicine.UnitPrice;
+                    tracked.StockQuantity = medicine.StockQuantity;
+                    tracked.UpdatedAt = DateTime.UtcNow;
+
                     await _context.SaveChangesAsync();
                     TempData["SuccessMessage"] = "Medicine updated successfully.";
                 }

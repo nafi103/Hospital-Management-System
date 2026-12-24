@@ -281,17 +281,9 @@ namespace HospitalManagementSystem.Controllers
         {
             if (id == null) return NotFound();
 
-            if (User.IsInRole("Assistant"))
+            if (User.IsInRole("Assistant") && !await _accessService.CanAccessPatientAsync(User, id.Value))
             {
-                var asstDocClaim = User.FindFirst("AssignedDoctorId")?.Value;
-                if (!int.TryParse(asstDocClaim, out int docId)) return Forbid();
-
-                var hasCareRelationship = await _context.Appointments.AnyAsync(a => a.PatientId == id && a.DoctorId == docId)
-                    || await _context.Admissions.AnyAsync(a => a.PatientId == id && a.AdmittingDoctorId == docId)
-                    || await _context.MedicalRecords.AnyAsync(m => m.PatientId == id && m.DoctorId == docId)
-                    || await _context.Prescriptions.AnyAsync(p => p.PatientId == id && p.DoctorId == docId);
-
-                if (!hasCareRelationship) return Forbid();
+                return Forbid();
             }
 
             var patient = await _context.Patients
@@ -309,33 +301,29 @@ namespace HospitalManagementSystem.Controllers
         [Authorize(Roles = "Assistant,Admin,Receptionist")]
         public async Task<IActionResult> Edit(
             int id,
-            [Bind("Id,Uhid,IsChild,FullName,ContactInfo,DateOfBirth,Gender,BloodGroup,EmergencyContactName,EmergencyContactPhone,CreatedAt")] Patient patient,
+            [Bind("Id,IsChild,FullName,ContactInfo,DateOfBirth,Gender,BloodGroup,EmergencyContactName,EmergencyContactPhone")] Patient patient,
             string? guardianUhid = null,
             string? guardianRelationship = null)
         {
             if (id != patient.Id) return NotFound();
 
-            if (User.IsInRole("Assistant"))
+            if (User.IsInRole("Assistant") && !await _accessService.CanAccessPatientAsync(User, id))
             {
-                var asstDocClaim = User.FindFirst("AssignedDoctorId")?.Value;
-                if (!int.TryParse(asstDocClaim, out int docId)) return Forbid();
-
-                var hasCareRelationship = await _context.Appointments.AnyAsync(a => a.PatientId == id && a.DoctorId == docId)
-                    || await _context.Admissions.AnyAsync(a => a.PatientId == id && a.AdmittingDoctorId == docId)
-                    || await _context.MedicalRecords.AnyAsync(m => m.PatientId == id && m.DoctorId == docId)
-                    || await _context.Prescriptions.AnyAsync(p => p.PatientId == id && p.DoctorId == docId);
-
-                if (!hasCareRelationship) return Forbid();
+                return Forbid();
             }
 
-            var existingPatient = await _context.Patients.AsNoTracking().FirstOrDefaultAsync(p => p.Id == id);
-            if (existingPatient == null) return NotFound();
+            var trackedPatient = await _context.Patients.FirstOrDefaultAsync(p => p.Id == id);
+            if (trackedPatient == null) return NotFound();
 
-            // Retain genuine portal user and registration audit associations to prevent identity tampering
-            patient.UserId = existingPatient.UserId;
-            patient.RegisteredById = existingPatient.RegisteredById;
+            // Preserve immutable identity/audit/legacy fields (never bound from form input)
+            patient.Uhid = trackedPatient.Uhid;
+            patient.CreatedAt = trackedPatient.CreatedAt;
+            patient.UserId = trackedPatient.UserId;
+            patient.RegisteredById = trackedPatient.RegisteredById;
+            patient.MedicalHistoryJson = trackedPatient.MedicalHistoryJson;
 
             ModelState.Remove("Admissions");
+            ModelState.Remove("Uhid");
             if (string.IsNullOrEmpty(patient.BloodGroup)) ModelState.Remove("BloodGroup");
 
             if (patient.IsChild)
@@ -386,13 +374,20 @@ namespace HospitalManagementSystem.Controllers
             {
                 try
                 {
-                    patient.DateOfBirth = DateTime.SpecifyKind(patient.DateOfBirth, DateTimeKind.Utc);
-                    patient.CreatedAt = DateTime.SpecifyKind(patient.CreatedAt, DateTimeKind.Utc);
-                    patient.UpdatedAt = DateTime.UtcNow;
+                    trackedPatient.IsChild = patient.IsChild;
+                    trackedPatient.FullName = patient.FullName;
+                    trackedPatient.ContactInfo = patient.ContactInfo;
+                    trackedPatient.DateOfBirth = DateTime.SpecifyKind(patient.DateOfBirth, DateTimeKind.Utc);
+                    trackedPatient.Gender = patient.Gender;
+                    trackedPatient.BloodGroup = patient.BloodGroup;
+                    trackedPatient.EmergencyContactName = patient.EmergencyContactName;
+                    trackedPatient.EmergencyContactPhone = patient.EmergencyContactPhone;
+                    trackedPatient.GuardianPatientId = patient.GuardianPatientId;
+                    trackedPatient.GuardianRelationship = patient.GuardianRelationship;
+                    trackedPatient.UpdatedAt = DateTime.UtcNow;
 
-                    _context.Update(patient);
                     await _context.SaveChangesAsync();
-                    TempData["SuccessMessage"] = $"Patient {patient.FullName} updated successfully!";
+                    TempData["SuccessMessage"] = $"Patient {trackedPatient.FullName} updated successfully!";
                 }
                 catch (DbUpdateConcurrencyException)
                 {
@@ -443,9 +438,29 @@ namespace HospitalManagementSystem.Controllers
             var patient = await _context.Patients.FindAsync(id);
             if (patient != null)
             {
-                _context.Patients.Remove(patient);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = $"Patient {patient.FullName} deleted successfully!";
+                var hasDependents = await _context.Patients.AnyAsync(p => p.GuardianPatientId == id);
+                var hasClinicalOrBilling = await _context.Admissions.AnyAsync(a => a.PatientId == id)
+                    || await _context.Bills.AnyAsync(b => b.PatientId == id)
+                    || await _context.MedicalRecords.AnyAsync(r => r.PatientId == id)
+                    || await _context.Prescriptions.AnyAsync(p => p.PatientId == id);
+
+                if (hasDependents || hasClinicalOrBilling)
+                {
+                    TempData["ErrorMessage"] = "Cannot delete this patient because linked dependents, admissions, bills, or clinical records exist.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+
+                try
+                {
+                    _context.Patients.Remove(patient);
+                    await _context.SaveChangesAsync();
+                    TempData["SuccessMessage"] = $"Patient {patient.FullName} deleted successfully!";
+                }
+                catch (DbUpdateException)
+                {
+                    TempData["ErrorMessage"] = "Cannot delete this patient because existing hospital records depend on it.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
             }
             return RedirectToAction(nameof(Index));
         }

@@ -271,26 +271,37 @@ namespace HospitalManagementSystem.Controllers
         // POST: Admissions/Edit/5
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,PatientId,AdmittingDoctorId,AdmissionDate,DischargeDate,CreatedAt")] Admission admission)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,AdmittingDoctorId,AdmissionDate")] Admission admission)
         {
             if (id != admission.Id) return NotFound();
+
+            var tracked = await _context.Admissions
+                .Include(a => a.Patient)
+                .FirstOrDefaultAsync(a => a.Id == id);
+            if (tracked == null) return NotFound();
 
             ModelState.Remove("Patient");
             ModelState.Remove("AdmittingDoctor");
             ModelState.Remove("BedTransfers");
 
+            var doctorExists = await _context.Users
+                .Include(u => u.Role)
+                .AnyAsync(u => u.Id == admission.AdmittingDoctorId && u.Role.RoleName == "Doctor");
+            if (!doctorExists)
+            {
+                ModelState.AddModelError(nameof(admission.AdmittingDoctorId), "Please select a valid admitting doctor.");
+            }
+
             if (ModelState.IsValid)
             {
                 try
                 {
-                    admission.AdmissionDate = DateTime.SpecifyKind(admission.AdmissionDate, DateTimeKind.Utc);
-                    if (admission.DischargeDate.HasValue)
-                    {
-                        admission.DischargeDate = DateTime.SpecifyKind(admission.DischargeDate.Value, DateTimeKind.Utc);
-                    }
-                    admission.UpdatedAt = DateTime.UtcNow;
+                    // Patch only mutable metadata; PatientId, CreatedAt, and DischargeDate
+                    // are immutable here (discharge must run through the Discharge action so beds close).
+                    tracked.AdmittingDoctorId = admission.AdmittingDoctorId;
+                    tracked.AdmissionDate = DateTime.SpecifyKind(admission.AdmissionDate, DateTimeKind.Utc);
+                    tracked.UpdatedAt = DateTime.UtcNow;
 
-                    _context.Update(admission);
                     await _context.SaveChangesAsync();
                     TempData["SuccessMessage"] = "Admission updated successfully.";
                 }
@@ -302,11 +313,7 @@ namespace HospitalManagementSystem.Controllers
                 return RedirectToAction(nameof(Index));
             }
             ViewData["DoctorId"] = new SelectList(_context.Users.Where(u => u.Role.RoleName == "Doctor"), "Id", "FullName", admission.AdmittingDoctorId);
-            
-            // Load Patient for the view since it's removed from ModelState
-            admission.Patient = await _context.Patients.FindAsync(admission.PatientId);
-            
-            return View(admission);
+            return View(tracked);
         }
 
         // GET: Admissions/TransferBed/5
