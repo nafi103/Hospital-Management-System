@@ -41,10 +41,22 @@ namespace HospitalManagementSystem.Services
             _resolver = resolver;
         }
 
+        private static string FormatRelativeDate(DateTime dateUtc)
+        {
+            var utc = dateUtc.Kind == DateTimeKind.Utc ? dateUtc : dateUtc.ToUniversalTime();
+            var daysAgo = (int)Math.Floor((DateTime.UtcNow - utc).TotalDays);
+            if (daysAgo <= 0) return "today";
+            if (daysAgo == 1) return "yesterday";
+            if (daysAgo < 30) return $"{daysAgo} days ago";
+            if (daysAgo < 365) return $"{Math.Max(1, daysAgo / 30)} months ago";
+            return $"in {utc.Year}";
+        }
+
         private async Task<(Patient Patient, List<MedicalRecord> Records, ScrubResult Scrubbed)> BuildScrubbedPatientContextAsync(int patientId, CancellationToken ct)
         {
             var patient = await _context.Patients
                 .AsNoTracking()
+                .Include(p => p.GuardianPatient)
                 .FirstOrDefaultAsync(p => p.Id == patientId, ct)
                 ?? throw new ClinicalAiException(AiFailureReason.InvalidResponse, $"Patient {patientId} not found.");
 
@@ -101,9 +113,10 @@ namespace HospitalManagementSystem.Services
             {
                 var sb = new StringBuilder();
 
-                // 0. Non-Identifying Biological Profile (Crucial for cardiovascular/metabolic & pediatric context)
+                // 0. Non-Identifying Biological Profile (age capped at 90+ for Safe Harbor de-identification)
                 var ageYears = patient.DateOfBirth != default ? (int)((DateTime.UtcNow - patient.DateOfBirth).TotalDays / 365.25) : 0;
-                sb.AppendLine($"Patient Demographics: Age {Math.Max(0, ageYears)} years, Gender: {patient.Gender}, Blood Group: {patient.BloodGroup ?? "Unknown"}");
+                var ageDisplay = ageYears >= 90 ? "90+ years" : $"{Math.Max(0, ageYears)} years";
+                sb.AppendLine($"Patient Demographics: Age {ageDisplay}, Gender: {patient.Gender}, Blood Group: {patient.BloodGroup ?? "Unknown"}");
                 sb.AppendLine();
 
                 // 1. Allergies & Contraindications (Highest Safety Priority)
@@ -130,7 +143,7 @@ namespace HospitalManagementSystem.Services
                     foreach (var op in operations)
                     {
                         var details = !string.IsNullOrWhiteSpace(op.PreparationChecklist) ? $": {op.PreparationChecklist}" : "";
-                        sb.AppendLine($"- Operation in {op.OtRoom} ({op.OperationDatetime:yyyy-MM-dd}, Status: {op.Status}){details}");
+                        sb.AppendLine($"- Operation in {op.OtRoom} ({FormatRelativeDate(op.OperationDatetime)}, Status: {op.Status}){details}");
                     }
                     sb.AppendLine();
                 }
@@ -138,7 +151,7 @@ namespace HospitalManagementSystem.Services
                 // 3. Latest Vitals & NEWS2 Acuity
                 if (latestVital != null)
                 {
-                    sb.AppendLine($"Latest Vital Signs ({latestVital.CreatedAt:yyyy-MM-dd HH:mm} UTC):");
+                    sb.AppendLine($"Latest Vital Signs ({FormatRelativeDate(latestVital.CreatedAt)}):");
                     sb.AppendLine($"- Blood Pressure: {latestVital.SystolicBp}/{latestVital.DiastolicBp} mmHg");
                     sb.AppendLine($"- Heart Rate: {latestVital.HeartRate} bpm, Respiratory Rate: {latestVital.RespiratoryRate}/min");
                     sb.AppendLine($"- SpO2: {latestVital.Spo2}%, Temperature: {latestVital.Temperature}°C, Supplemental O2: {(latestVital.OnSupplementalOxygen ? "Yes" : "No")}");
@@ -159,7 +172,7 @@ namespace HospitalManagementSystem.Services
                         var statusStr = p.DiscontinuedById.HasValue
                             ? "DISCONTINUED"
                             : (p.Status == PrescriptionStatus.Dispensed ? "Active / Dispensed" : "Prescribed (Pending Dispense)");
-                        var dateStr = (p.DispensedAt ?? p.CreatedAt).ToString("yyyy-MM-dd");
+                        var dateStr = FormatRelativeDate(p.DispensedAt ?? p.CreatedAt);
                         sb.AppendLine($"Prescription #{p.Id} ({dateStr}, Status: {statusStr}):");
                         if (!string.IsNullOrWhiteSpace(p.Diagnosis)) sb.AppendLine($"  Indication/Diagnosis: {p.Diagnosis}");
                         foreach (var item in p.PrescriptionItems)
@@ -178,7 +191,7 @@ namespace HospitalManagementSystem.Services
                 {
                     sb.AppendLine("Longitudinal Medical Records:");
                     sb.Append(string.Join("\n\n", records.Select(r =>
-                        $"Record #{r.Id} ({r.RecordedAt:yyyy-MM-dd}):\n" +
+                        $"Record #{r.Id} ({FormatRelativeDate(r.RecordedAt)}):\n" +
                         $"Chief complaint: {r.ChiefComplaint}\n" +
                         $"Diagnosis: {r.Diagnosis}\n" +
                         $"Treatment/Notes: {r.Treatment}")));
@@ -444,6 +457,7 @@ namespace HospitalManagementSystem.Services
             var prescription = await _context.Prescriptions
                 .AsNoTracking()
                 .Include(p => p.Patient)
+                    .ThenInclude(pt => pt!.GuardianPatient)
                 .Include(p => p.PrescriptionItems)
                     .ThenInclude(i => i.Medicine)
                 .FirstOrDefaultAsync(p => p.Id == prescriptionId, ct)

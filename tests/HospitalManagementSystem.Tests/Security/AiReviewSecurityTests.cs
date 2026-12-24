@@ -115,7 +115,7 @@ namespace HospitalManagementSystem.Tests.Security
         }
 
         [Fact]
-        public async Task Edit_ValidPendingSuggestion_TransitionsToEdited()
+        public async Task Edit_ValidPendingSuggestion_TransitionsToEdited_AndRendersEditedPayload()
         {
             // Arrange
             var (context, controller) = await CreateTestSetupAsync(TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
@@ -125,27 +125,55 @@ namespace HospitalManagementSystem.Tests.Security
                 Id = 12,
                 PatientId = 100,
                 SuggestionType = AiSuggestionType.CaseSummary,
-                PayloadJson = "{\"summary\": \"Draft\"}",
+                PayloadJson = "{\"narrativeText\":\"**Original AI Draft**\\n- Old bullet [[rec:1]]\",\"citedRecordIds\":[1]}",
+                SourceRecordIds = "[1]",
                 Verdict = AiSuggestionVerdict.Pending,
                 CreatedAt = DateTime.UtcNow
             };
             context.AiSuggestions.Add(suggestion);
             await context.SaveChangesAsync();
 
-            // Act
-            var editedJson = "{\"summary\": \"Doctor-corrected clinical narrative\"}";
+            // Act: Doctor edits narrative and tries adding a valid citation [1] and a forged citation [999]
+            var editedJson = "{\"narrativeText\":\"**Doctor Corrected**\\n- Verified fact [[rec:1]] [[rec:999]]\",\"citedRecordIds\":[1,999]}";
             var result = await controller.Edit(12, editedJson, returnUrl: null);
 
             // Assert
-            var redirectResult = Assert.IsType<RedirectToActionResult>(result);
+            Assert.IsType<RedirectToActionResult>(result);
             Assert.Equal("Edited AI suggestion saved.", controller.TempData["SuccessMessage"]);
 
             var updated = await context.AiSuggestions.FindAsync(12);
             Assert.NotNull(updated);
             Assert.Equal(AiSuggestionVerdict.Edited, updated.Verdict);
-            Assert.Equal(editedJson, updated.EditedPayloadJson);
+            Assert.Contains("Doctor Corrected", updated.EditedPayloadJson);
+            Assert.DoesNotContain("[[rec:999]]", updated.EditedPayloadJson);
             Assert.Equal(10, updated.ReviewedById);
             Assert.NotNull(updated.ReviewedAt);
+
+            var rendered = AiNarrativeRenderer.RenderCitedNarrative(updated)?.ToString();
+            Assert.NotNull(rendered);
+            Assert.Contains("Doctor Corrected", rendered);
+            Assert.DoesNotContain("Original AI Draft", rendered);
+        }
+
+        [Fact]
+        public async Task Edit_InvalidJson_IsRejectedWithoutChangingVerdict()
+        {
+            var (context, controller) = await CreateTestSetupAsync(TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
+            context.AiSuggestions.Add(new AiSuggestion
+            {
+                Id = 16,
+                PatientId = 100,
+                SuggestionType = AiSuggestionType.CaseSummary,
+                PayloadJson = "{\"NarrativeText\":\"Draft\",\"CitedRecordIds\":[]}",
+                Verdict = AiSuggestionVerdict.Pending,
+                CreatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            await controller.Edit(16, "{not-valid-json", returnUrl: null);
+
+            Assert.Contains("Invalid JSON", controller.TempData["ErrorMessage"]?.ToString());
+            Assert.Equal(AiSuggestionVerdict.Pending, (await context.AiSuggestions.FindAsync(16))!.Verdict);
         }
 
         [Fact]

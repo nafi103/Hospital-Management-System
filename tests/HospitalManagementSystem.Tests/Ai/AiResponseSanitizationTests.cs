@@ -202,12 +202,12 @@ namespace HospitalManagementSystem.Tests.Ai
             Assert.DoesNotContain("Fatema Begum", result.ScrubbedText);
             Assert.DoesNotContain("01712345678", result.ScrubbedText);
 
-            Assert.Contains("Patient-PT-8899", result.ScrubbedText);
-            Assert.Contains("Contact-PT-8899", result.ScrubbedText);
+            Assert.Contains("[PATIENT]", result.ScrubbedText);
+            Assert.Contains("[EMERGENCY_CONTACT]", result.ScrubbedText);
             Assert.Contains("[phone-redacted]", result.ScrubbedText);
 
-            Assert.Equal("Rahim Uddin", result.Map["Patient-PT-8899"]);
-            Assert.Equal("Fatema Begum", result.Map["Contact-PT-8899"]);
+            Assert.Equal("Rahim Uddin", result.Map["[PATIENT]"]);
+            Assert.Equal("Fatema Begum", result.Map["[EMERGENCY_CONTACT]"]);
         }
 
         [Fact]
@@ -240,8 +240,8 @@ namespace HospitalManagementSystem.Tests.Ai
             var result = scrubber.Scrub(input, patient);
 
             Assert.Contains("Dr. Alia", result.ScrubbedText);
-            Assert.Contains("Patient-PT-1234", result.ScrubbedText);
-            Assert.DoesNotContain("Dr. Patient-PT-1234a", result.ScrubbedText);
+            Assert.Contains("[PATIENT]", result.ScrubbedText);
+            Assert.DoesNotContain("Dr. [PATIENT]a", result.ScrubbedText);
         }
 
         [Fact]
@@ -252,7 +252,7 @@ namespace HospitalManagementSystem.Tests.Ai
                 Type = AiProviderType.Groq,
                 StreamFunc = (key, model, sys, user, ct) => YieldChunks(
                     new AiStreamChunk(
-                        "**Assessment for Patient-PT-202610-0100**\n- Patient-PT-202610-0100 is responding well to therapy [[rec:1]]",
+                        "**Assessment for [PATIENT]**\n- [PATIENT] is responding well to therapy [[rec:1]]",
                         model, 25, 12, 0)
                 )
             };
@@ -275,10 +275,10 @@ namespace HospitalManagementSystem.Tests.Ai
             var draft = JsonSerializer.Deserialize<CaseSummaryDraft>(suggestion.PayloadJson);
             Assert.NotNull(draft);
 
-            // Rehydration check: "Patient-PT-202610-0100" -> "John Doe"
+            // Rehydration check: "[PATIENT]" -> "John Doe"
             Assert.Contains("Assessment for John Doe", draft.NarrativeText);
             Assert.Contains("John Doe is responding well", draft.NarrativeText);
-            Assert.DoesNotContain("Patient-PT-202610-0100", draft.NarrativeText);
+            Assert.DoesNotContain("[PATIENT]", draft.NarrativeText);
         }
     }
 }

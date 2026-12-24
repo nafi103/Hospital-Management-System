@@ -22,49 +22,61 @@ public class PhiScrubberTests
     }
 
     [Fact]
-    public void Scrub_ReplacesPatientNameWithPseudonym()
+    public void Scrub_ReplacesPatientNameWithOpaqueTokenWithoutUhid()
     {
         var patient = MakePatient("Rahim Uddin");
-        var result = _scrubber.Scrub("Patient Rahim Uddin presented with fever.", patient);
+        var result = _scrubber.Scrub($"Patient Rahim Uddin ({patient.Uhid}) presented with fever.", patient);
 
-        Assert.DoesNotContain("Rahim Uddin", result.ScrubbedText);
-        Assert.Contains($"Patient-{patient.Uhid}", result.ScrubbedText);
+        Assert.DoesNotContain("Rahim", result.ScrubbedText);
+        Assert.DoesNotContain("Uddin", result.ScrubbedText);
+        Assert.DoesNotContain(patient.Uhid, result.ScrubbedText);
+        Assert.Contains("[PATIENT]", result.ScrubbedText);
+        Assert.Contains("[MRN-REDACTED]", result.ScrubbedText);
     }
 
     [Fact]
-    public void Scrub_ReplacesEmergencyContactNameWithPseudonym()
+    public void Scrub_ReplacesEmergencyContactNameWithOpaqueToken()
     {
         var patient = MakePatient("Rahim Uddin", emergencyContactName: "Karim Uddin");
         var result = _scrubber.Scrub("Contact Karim Uddin was notified.", patient);
 
-        Assert.DoesNotContain("Karim Uddin", result.ScrubbedText);
-        Assert.Contains($"Contact-{patient.Uhid}", result.ScrubbedText);
+        Assert.DoesNotContain("Karim", result.ScrubbedText);
+        Assert.DoesNotContain(patient.Uhid, result.ScrubbedText);
+        Assert.Contains("[EMERGENCY_CONTACT]", result.ScrubbedText);
     }
 
     [Fact]
-    public void Scrub_RedactsPhoneNumbers()
+    public void Scrub_RedactsPhoneNumbers_Emails_AndNids()
     {
         var patient = MakePatient("Rahim Uddin");
-        var result = _scrubber.Scrub("Call 01712345678 for updates.", patient);
+        var result = _scrubber.Scrub(
+            "Call +880-1712-345678 or 01712-345678 or 01712345678. Email rahim@example.com. NID 19902691234567890.",
+            patient);
 
-        Assert.Contains("[phone-redacted]", result.ScrubbedText);
         Assert.DoesNotContain("01712345678", result.ScrubbedText);
+        Assert.DoesNotContain("1712-345678", result.ScrubbedText);
+        Assert.DoesNotContain("rahim@example.com", result.ScrubbedText);
+        Assert.DoesNotContain("19902691234567890", result.ScrubbedText);
+        Assert.Contains("[phone-redacted]", result.ScrubbedText);
+        Assert.Contains("[email-redacted]", result.ScrubbedText);
+        Assert.Contains("[id-redacted]", result.ScrubbedText);
     }
 
     [Fact]
-    public void Scrub_IsCaseInsensitiveForPatientName()
+    public void Scrub_IsCaseInsensitiveForPatientNameAndPartialTokens()
     {
         var patient = MakePatient("Rahim Uddin");
-        var result = _scrubber.Scrub("patient RAHIM UDDIN was seen today.", patient);
+        var result = _scrubber.Scrub("patient RAHIM UDDIN and Mr. Rahim were seen today.", patient);
 
-        Assert.DoesNotContain("RAHIM UDDIN", result.ScrubbedText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("RAHIM", result.ScrubbedText, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("UDDIN", result.ScrubbedText, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
     public void Rehydrate_ReversesTheSubstitutionExactly()
     {
-        var patient = MakePatient("Rahim Uddin", emergencyContactName: "Karim Uddin");
-        var original = "Patient Rahim Uddin was seen; contact Karim Uddin was informed.";
+        var patient = MakePatient("Rahim Uddin", emergencyContactName: "Karim Ahmed");
+        var original = "Patient Rahim Uddin was seen; contact Karim Ahmed was informed.";
 
         var scrubResult = _scrubber.Scrub(original, patient);
         var rehydrated = _scrubber.Rehydrate(scrubResult.ScrubbedText, scrubResult.Map);
@@ -75,28 +87,24 @@ public class PhiScrubberTests
     [Fact]
     public void Scrub_DoesNotThrowOrPseudonymizeWhenChildPatientHasNoFullName()
     {
-        // Child patients (IsChild) are titled "Baby of {EmergencyContactName}" and
-        // carry a null FullName - Scrub must handle this without throwing and must
-        // not emit a "Patient-" pseudonym for a name that was never there.
         var patient = MakePatient(fullName: null, emergencyContactName: "Fatema Begum");
         patient.IsChild = true;
+        patient.GuardianPatient = MakePatient("Rahim Guardian", uhid: "PT-G-1");
 
-        var exception = Record.Exception(() => _scrubber.Scrub("The baby is stable.", patient));
+        var result = _scrubber.Scrub("The baby is stable. Father Rahim Guardian waited outside.", patient);
 
-        Assert.Null(exception);
-        var result = _scrubber.Scrub("The baby is stable.", patient);
-        Assert.DoesNotContain($"Patient-{patient.Uhid}", result.ScrubbedText);
+        Assert.DoesNotContain("[PATIENT]", result.ScrubbedText);
+        Assert.DoesNotContain("Rahim Guardian", result.ScrubbedText);
+        Assert.Contains("[GUARDIAN]", result.ScrubbedText);
     }
 
     [Fact]
     public void Scrub_DoesNotCorruptUnrelatedWordsSharingThePatientsNameAsASubstring()
     {
-        // A patient named "Ali" must not corrupt the unrelated word "Alia"
-        // elsewhere in the same note - Scrub matches whole words only.
         var patient = MakePatient("Ali", uhid: "PT-202609-0002");
         var result = _scrubber.Scrub("Ali was seen. Alia Rahman, a different person, was not.", patient);
 
         Assert.Contains("Alia Rahman", result.ScrubbedText);
-        Assert.Contains($"Patient-{patient.Uhid}", result.ScrubbedText);
+        Assert.Contains("[PATIENT]", result.ScrubbedText);
     }
 }

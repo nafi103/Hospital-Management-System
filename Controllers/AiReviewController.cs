@@ -1,17 +1,23 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
+using HospitalManagementSystem.Services.Contracts;
 
 namespace HospitalManagementSystem.Controllers
 {
     [Authorize(Roles = "Doctor")]
     public class AiReviewController : Controller
     {
+        private static readonly Regex CitationPattern = new(@"\[\[rec:(\d+)\]\]", RegexOptions.Compiled);
+
         private readonly ApplicationDbContext _context;
         private readonly IClinicalAiService _aiService;
         private readonly IClinicalAccessService _accessService;
@@ -217,7 +223,7 @@ namespace HospitalManagementSystem.Controllers
 
             if (rowsAffected == 0)
             {
-                var current = await _context.AiSuggestions.FindAsync(id);
+                var current = await _context.AiSuggestions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
                 TempData["ErrorMessage"] = $"This AI suggestion has already been reviewed ({current?.Verdict}) and cannot be modified.";
                 return RedirectAfterReview(returnUrl, suggestion.PatientId);
             }
@@ -273,7 +279,7 @@ namespace HospitalManagementSystem.Controllers
 
             if (rowsAffected == 0)
             {
-                var current = await _context.AiSuggestions.FindAsync(id);
+                var current = await _context.AiSuggestions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
                 TempData["ErrorMessage"] = $"This AI suggestion has already been reviewed ({current?.Verdict}) and cannot be modified.";
                 return RedirectAfterReview(returnUrl, suggestion.PatientId);
             }
@@ -305,6 +311,57 @@ namespace HospitalManagementSystem.Controllers
                 return Forbid();
             }
 
+            // Validate edited JSON shape and re-verify [[rec:id]] citations against SourceRecordIds
+            string sanitizedPayloadJson = editedPayloadJson;
+            if (suggestion.SuggestionType == AiSuggestionType.CaseSummary || suggestion.SuggestionType == AiSuggestionType.PatientInstructions)
+            {
+                CaseSummaryDraft? editedDraft;
+                try
+                {
+                    editedDraft = JsonSerializer.Deserialize<CaseSummaryDraft>(
+                        editedPayloadJson,
+                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                }
+                catch (JsonException)
+                {
+                    TempData["ErrorMessage"] = "Invalid JSON format. Provide a valid draft JSON containing NarrativeText.";
+                    return RedirectAfterReview(returnUrl, suggestion.PatientId);
+                }
+
+                if (editedDraft == null || string.IsNullOrWhiteSpace(editedDraft.NarrativeText))
+                {
+                    TempData["ErrorMessage"] = "Edited draft NarrativeText cannot be empty.";
+                    return RedirectAfterReview(returnUrl, suggestion.PatientId);
+                }
+
+                HashSet<int> allowedIds;
+                try
+                {
+                    allowedIds = (JsonSerializer.Deserialize<List<int>>(suggestion.SourceRecordIds ?? "[]") ?? new List<int>()).ToHashSet();
+                }
+                catch (JsonException)
+                {
+                    allowedIds = new HashSet<int>();
+                }
+
+                var citedIds = new List<int>();
+                var cleanedNarrative = suggestion.SuggestionType == AiSuggestionType.CaseSummary
+                    ? CitationPattern.Replace(editedDraft.NarrativeText, match =>
+                    {
+                        var recId = int.Parse(match.Groups[1].Value);
+                        if (!allowedIds.Contains(recId)) return string.Empty;
+                        if (!citedIds.Contains(recId)) citedIds.Add(recId);
+                        return match.Value;
+                    })
+                    : editedDraft.NarrativeText;
+
+                sanitizedPayloadJson = JsonSerializer.Serialize(new CaseSummaryDraft
+                {
+                    NarrativeText = cleanedNarrative.Trim(),
+                    CitedRecordIds = citedIds
+                });
+            }
+
             var now = DateTime.UtcNow;
             int rowsAffected;
             if (_context.Database.IsRelational())
@@ -313,7 +370,7 @@ namespace HospitalManagementSystem.Controllers
                     .Where(s => s.Id == id && s.Verdict == AiSuggestionVerdict.Pending)
                     .ExecuteUpdateAsync(setters => setters
                         .SetProperty(s => s.Verdict, AiSuggestionVerdict.Edited)
-                        .SetProperty(s => s.EditedPayloadJson, editedPayloadJson)
+                        .SetProperty(s => s.EditedPayloadJson, sanitizedPayloadJson)
                         .SetProperty(s => s.ReviewedById, userId.Value)
                         .SetProperty(s => s.ReviewedAt, now));
             }
@@ -324,7 +381,7 @@ namespace HospitalManagementSystem.Controllers
                 if (target != null)
                 {
                     target.Verdict = AiSuggestionVerdict.Edited;
-                    target.EditedPayloadJson = editedPayloadJson;
+                    target.EditedPayloadJson = sanitizedPayloadJson;
                     target.ReviewedById = userId.Value;
                     target.ReviewedAt = now;
                     await _context.SaveChangesAsync();
@@ -338,7 +395,7 @@ namespace HospitalManagementSystem.Controllers
 
             if (rowsAffected == 0)
             {
-                var current = await _context.AiSuggestions.FindAsync(id);
+                var current = await _context.AiSuggestions.AsNoTracking().FirstOrDefaultAsync(s => s.Id == id);
                 TempData["ErrorMessage"] = $"This AI suggestion has already been reviewed ({current?.Verdict}) and cannot be modified.";
                 return RedirectAfterReview(returnUrl, suggestion.PatientId);
             }

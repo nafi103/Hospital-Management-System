@@ -16,7 +16,7 @@
 }
 else
 {
-    <pre class="bg-light p-2 rounded small mb-2">@Model.PayloadJson</pre>
+    <pre class="bg-light p-2 rounded small mb-2">@(Model.Verdict == AiSuggestionVerdict.Edited && !string.IsNullOrWhiteSpace(Model.EditedPayloadJson) ? Model.EditedPayloadJson : Model.PayloadJson)</pre>
 }
 
 @if (!hideActions)

@@ -31,10 +31,15 @@ namespace HospitalManagementSystem.Services
                 return null;
             }
 
+            // Prefer clinician-edited draft when Verdict == Edited
+            var payloadJson = suggestion.Verdict == AiSuggestionVerdict.Edited && !string.IsNullOrWhiteSpace(suggestion.EditedPayloadJson)
+                ? suggestion.EditedPayloadJson
+                : suggestion.PayloadJson;
+
             CaseSummaryDraft? draft;
             try
             {
-                draft = JsonSerializer.Deserialize<CaseSummaryDraft>(suggestion.PayloadJson);
+                draft = JsonSerializer.Deserialize<CaseSummaryDraft>(payloadJson);
             }
             catch (JsonException)
             {
