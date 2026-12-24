@@ -1443,11 +1443,20 @@ namespace Hospital_Management_System.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<int>("FailedLoginCount")
+                        .HasColumnType("integer");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasColumnType("text");
 
                     b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("LockoutEndUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("MustChangePassword")
                         .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
@@ -1456,6 +1465,11 @@ namespace Hospital_Management_System.Migrations
 
                     b.Property<int>("RoleId")
                         .HasColumnType("integer");
+
+                    b.Property<string>("SecurityStamp")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -1486,10 +1500,13 @@ namespace Hospital_Management_System.Migrations
                             Id = 1,
                             Category = "Management",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            FailedLoginCount = 0,
                             FullName = "System Admin",
                             IsArchived = false,
+                            MustChangePassword = false,
                             PasswordHash = "",
                             RoleId = 1,
+                            SecurityStamp = "seed-security-stamp-admin-000001",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Username = "admin"
                         },
@@ -1498,10 +1515,13 @@ namespace Hospital_Management_System.Migrations
                             Id = 100,
                             Category = "Consultant",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            FailedLoginCount = 0,
                             FullName = "Dr. Mock",
                             IsArchived = false,
+                            MustChangePassword = false,
                             PasswordHash = "",
                             RoleId = 2,
+                            SecurityStamp = "seed-security-stamp-drmock-000100",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Username = "drmock"
                         },
@@ -1510,13 +1530,35 @@ namespace Hospital_Management_System.Migrations
                             Id = 1010,
                             Category = "Pharmacy",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            FailedLoginCount = 0,
                             FullName = "Pharmacist Mock",
                             IsArchived = false,
+                            MustChangePassword = false,
                             PasswordHash = "",
                             RoleId = 4,
+                            SecurityStamp = "seed-security-stamp-pharm-001010",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             Username = "pharmacistmock"
                         });
+                });
+
+            modelBuilder.Entity("Microsoft.AspNetCore.DataProtection.EntityFrameworkCore.DataProtectionKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("FriendlyName")
+                        .HasColumnType("text");
+
+                    b.Property<string>("Xml")
+                        .HasColumnType("text");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("DataProtectionKeys");
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Admission", b =>

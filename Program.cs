@@ -1,6 +1,12 @@
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.EntityFrameworkCore;
+using System.Threading.RateLimiting;
+using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.HttpOverrides;
+using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
@@ -16,7 +22,71 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     {
         options.LoginPath = "/Auth/Login";
         options.AccessDeniedPath = "/Auth/AccessDenied";
+        options.Cookie.HttpOnly = true;
+        options.Cookie.SameSite = SameSiteMode.Lax;
+        options.Cookie.SecurePolicy = builder.Environment.IsDevelopment()
+            ? CookieSecurePolicy.SameAsRequest
+            : CookieSecurePolicy.Always;
+        options.ExpireTimeSpan = TimeSpan.FromMinutes(30);
+        options.SlidingExpiration = true;
+        options.Events.OnValidatePrincipal = async context =>
+        {
+            var userIdStr = context.Principal?.FindFirst("UserId")?.Value;
+            var stampClaim = context.Principal?.FindFirst("SecurityStamp")?.Value;
+
+            if (!int.TryParse(userIdStr, out var userId) || string.IsNullOrEmpty(stampClaim))
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+                return;
+            }
+
+            var cache = context.HttpContext.RequestServices.GetRequiredService<IMemoryCache>();
+            var cacheKey = $"user-stamp-{userId}";
+            if (!cache.TryGetValue(cacheKey, out string? currentStamp))
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+                currentStamp = await db.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId)
+                    .Select(u => u.SecurityStamp)
+                    .FirstOrDefaultAsync();
+
+                cache.Set(cacheKey, currentStamp ?? string.Empty, TimeSpan.FromSeconds(30));
+            }
+
+            if (string.IsNullOrEmpty(currentStamp) || !string.Equals(currentStamp, stampClaim, StringComparison.Ordinal))
+            {
+                context.RejectPrincipal();
+                await context.HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
+            }
+        };
     });
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+
+    options.AddPolicy("auth-login", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 10,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("verify-rx", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 30,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+});
 
 // Authorization is opt-in by default in ASP.NET Core: a controller with no [Authorize]
 // attribute is anonymous. That silently left several controllers unprotected (Staff,
@@ -32,6 +102,11 @@ builder.Services.AddAuthorization(options =>
 
 builder.Services.AddSignalR();
 builder.Services.AddMemoryCache();
+builder.Services.AddHealthChecks();
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+});
 
 // ডাটাবেস কানেকশন সেটআপ (অবশ্যই builder.Build() এর আগে থাকতে হবে)
 builder.Services.AddDbContext<ApplicationDbContext>(options =>
@@ -47,7 +122,11 @@ builder.Services.AddDbContext<ApplicationDbContext>(options =>
 builder.Services.Configure<GeminiOptions>(builder.Configuration.GetSection("Gemini"));
 builder.Services.Configure<GroqOptions>(builder.Configuration.GetSection("Groq"));
 builder.Services.Configure<BkashSettings>(builder.Configuration.GetSection("Bkash"));
-builder.Services.AddDataProtection();
+builder.Services.AddDataProtection()
+    .PersistKeysToDbContext<ApplicationDbContext>()
+    .SetApplicationName("HospitalManagementSystem");
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<IHospitalClock, SystemHospitalClock>();
 builder.Services.AddSingleton<ApiKeyProtector>();
 builder.Services.AddScoped<PhiScrubber>();
 builder.Services.AddScoped<AiProviderResolver>();
@@ -91,42 +170,50 @@ if (!args.Contains("--seed-demo"))
 // already provided. Runs once per empty table, not on every startup.
 using (var scope = app.Services.CreateScope())
 {
+    var logger = scope.ServiceProvider.GetRequiredService<ILogger<Program>>();
     var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-    if (!db.AiProviderSettings.Any())
+    try
     {
-        var protector = scope.ServiceProvider.GetRequiredService<ApiKeyProtector>();
-        var geminiOptions = scope.ServiceProvider.GetRequiredService<IOptions<GeminiOptions>>().Value;
-        var groqOptions = scope.ServiceProvider.GetRequiredService<IOptions<GroqOptions>>().Value;
-        var now = DateTime.UtcNow;
-        var priority = 0;
+        if (db.Database.CanConnect() && !db.AiProviderSettings.Any())
+        {
+            var protector = scope.ServiceProvider.GetRequiredService<ApiKeyProtector>();
+            var geminiOptions = scope.ServiceProvider.GetRequiredService<IOptions<GeminiOptions>>().Value;
+            var groqOptions = scope.ServiceProvider.GetRequiredService<IOptions<GroqOptions>>().Value;
+            var now = DateTime.UtcNow;
+            var priority = 0;
 
-        if (!string.IsNullOrWhiteSpace(geminiOptions.ApiKey))
-        {
-            db.AiProviderSettings.Add(new AiProviderSetting
+            if (!string.IsNullOrWhiteSpace(geminiOptions.ApiKey))
             {
-                Provider = AiProviderType.Gemini,
-                EncryptedApiKey = protector.Protect(geminiOptions.ApiKey),
-                ModelId = geminiOptions.ReasoningModel,
-                IsEnabled = true,
-                Priority = priority++,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
-        }
-        if (!string.IsNullOrWhiteSpace(groqOptions.ApiKey))
-        {
-            db.AiProviderSettings.Add(new AiProviderSetting
+                db.AiProviderSettings.Add(new AiProviderSetting
+                {
+                    Provider = AiProviderType.Gemini,
+                    EncryptedApiKey = protector.Protect(geminiOptions.ApiKey),
+                    ModelId = geminiOptions.ReasoningModel,
+                    IsEnabled = true,
+                    Priority = priority++,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+            if (!string.IsNullOrWhiteSpace(groqOptions.ApiKey))
             {
-                Provider = AiProviderType.Groq,
-                EncryptedApiKey = protector.Protect(groqOptions.ApiKey),
-                ModelId = groqOptions.Model,
-                IsEnabled = true,
-                Priority = priority++,
-                CreatedAt = now,
-                UpdatedAt = now
-            });
+                db.AiProviderSettings.Add(new AiProviderSetting
+                {
+                    Provider = AiProviderType.Groq,
+                    EncryptedApiKey = protector.Protect(groqOptions.ApiKey),
+                    ModelId = groqOptions.Model,
+                    IsEnabled = true,
+                    Priority = priority++,
+                    CreatedAt = now,
+                    UpdatedAt = now
+                });
+            }
+            db.SaveChanges();
         }
-        db.SaveChanges();
+    }
+    catch (Exception ex)
+    {
+        logger.LogWarning(ex, "Skipped one-time AI provider settings seed during startup.");
     }
 }
 
@@ -150,14 +237,28 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseStaticFiles();
+app.UseForwardedHeaders();
+
+// Baseline HTTP security headers (clickjacking, MIME sniffing, referrer leakage, safe CSP framing rules)
+app.Use(async (context, next) =>
+{
+    context.Response.Headers["X-Content-Type-Options"] = "nosniff";
+    context.Response.Headers["X-Frame-Options"] = "DENY";
+    context.Response.Headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    context.Response.Headers["Permissions-Policy"] = "geolocation=(), microphone=()";
+    context.Response.Headers["Content-Security-Policy"] = "object-src 'none'; base-uri 'self'; frame-ancestors 'none'";
+    await next();
+});
 
 app.UseHttpsRedirection();
 app.UseRouting();
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapStaticAssets();
+
+app.MapHealthChecks("/health").AllowAnonymous();
 
 app.MapControllerRoute(
     name: "default",
@@ -168,3 +269,5 @@ app.MapHub<HospitalManagementSystem.Hubs.NotificationHub>("/notificationHub").Re
 app.MapHub<HospitalManagementSystem.Hubs.AiStreamHub>("/aiStreamHub").RequireAuthorization();
 
 app.Run();
+
+public partial class Program { }

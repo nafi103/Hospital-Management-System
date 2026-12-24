@@ -13,7 +13,7 @@
     <div class="d-flex justify-content-between align-items-end">
         <div>
             <h2 class="mb-1">Invoice #@Model.Id.ToString("D5")</h2>
-            <p class="text-muted mb-0">Generated on @Model.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</p>
+            <p class="text-muted mb-0">Generated on @Model.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")</p>
         </div>
         <div class="d-flex gap-2">
             @if (!isPaid)
@@ -49,7 +49,7 @@
                 </div>
                 <div class="d-flex justify-content-sm-end mb-1">
                     <span class="text-muted me-2">Date:</span>
-                    <span class="fw-bold">@Model.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</span>
+                    <span class="fw-bold">@Model.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")</span>
                 </div>
                 <div class="d-flex justify-content-sm-end">
                     <span class="text-muted me-2">Status:</span>
@@ -182,7 +182,7 @@
                                 var refundableRemaining = pt.Amount - priorRefunded;
                                 <tr>
                                     <td class="text-muted small">#@pt.Id</td>
-                                    <td>@pt.TransactionDate.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt")</td>
+                                    <td>@pt.TransactionDate.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</td>
                                     <td>
                                         @if (pt.TransactionType == PaymentTransactionType.Payment)
                                         {

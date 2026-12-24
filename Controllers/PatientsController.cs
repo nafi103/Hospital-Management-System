@@ -21,9 +21,12 @@ namespace HospitalManagementSystem.Controllers
 
         // GET: Patients
         [Authorize(Roles = "Admin,Receptionist,Doctor")]
-        public async Task<IActionResult> Index(string searchString)
+        public async Task<IActionResult> Index(string searchString, int page = 1, int pageSize = 50)
         {
-            var patients = _accessService.ScopePatientsForUser(_context.Patients.AsQueryable(), User);
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 10, 200);
+
+            var patients = _accessService.ScopePatientsForUser(_context.Patients.AsNoTracking(), User);
 
             if (!String.IsNullOrEmpty(searchString))
             {
@@ -33,7 +36,19 @@ namespace HospitalManagementSystem.Controllers
                                        || (s.ContactInfo != null && s.ContactInfo.Contains(lowerSearch)));
             }
 
-            return View(await patients.OrderByDescending(p => p.CreatedAt).ToListAsync());
+            var totalCount = await patients.CountAsync();
+            var items = await patients
+                .OrderByDescending(p => p.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
+                .ToListAsync();
+
+            ViewBag.CurrentPage = page;
+            ViewBag.PageSize = pageSize;
+            ViewBag.TotalCount = totalCount;
+            ViewBag.TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
+            return View(items);
         }
 
         // GET: Patients/Search

@@ -33,14 +33,29 @@ namespace HospitalManagementSystem.Controllers
 
         // GET: Prescriptions
         [Authorize(Roles = "Doctor,Pharmacist,Admin")]
-        public async Task<IActionResult> Index()
+        public async Task<IActionResult> Index(int page = 1, int pageSize = 50)
         {
-            var prescriptions = await _context.Prescriptions
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 10, 200);
+
+            var query = _context.Prescriptions
+                .AsNoTracking()
                 .Include(p => p.Patient)
-                .Include(p => p.Doctor)
+                .Include(p => p.Doctor);
+
+            var totalCount = await query.CountAsync();
+            var prescriptions = await query
                 .OrderBy(p => p.Status)
                 .ThenByDescending(p => p.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync();
+
+            ViewBag.CurrentPage = page;
+            ViewBag.PageSize = pageSize;
+            ViewBag.TotalCount = totalCount;
+            ViewBag.TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
             return View(prescriptions);
         }
 

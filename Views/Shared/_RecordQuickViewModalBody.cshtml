@@ -42,10 +42,10 @@
         </div>
         <div class="text-start text-sm-end ms-auto ms-sm-0">
             <div class="small fw-bold text-strong font-mono-data">
-                <i class="bi bi-calendar3 me-1 text-primary"></i>@Model.RecordedAt.ToLocalTime().ToString("MMM dd, yyyy")
+                <i class="bi bi-calendar3 me-1 text-primary"></i>@Model.RecordedAt.ToHospitalTime().ToString("MMM dd, yyyy")
             </div>
             <div class="text-muted small">
-                <i class="bi bi-clock me-1"></i>@Model.RecordedAt.ToLocalTime().ToString("hh:mm tt")
+                <i class="bi bi-clock me-1"></i>@Model.RecordedAt.ToHospitalTime().ToString("hh:mm tt")
             </div>
             @if (Model.Doctor != null)
             {

@@ -34,8 +34,8 @@
                 @foreach (var item in Model) {
                 <tr>
                     <td>
-                        <div class="fw-medium">@item.RecordedAt.ToLocalTime().ToString("MMM dd, yyyy")</div>
-                        <small class="text-muted">@item.RecordedAt.ToLocalTime().ToString("hh:mm tt")</small>
+                        <div class="fw-medium">@item.RecordedAt.ToHospitalTime().ToString("MMM dd, yyyy")</div>
+                        <small class="text-muted">@item.RecordedAt.ToHospitalTime().ToString("hh:mm tt")</small>
                     </td>
                     <td>
                         <div class="fw-bold text-primary">@item.Patient?.FullName</div>

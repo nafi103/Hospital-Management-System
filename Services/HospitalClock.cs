@@ -55,12 +55,25 @@ namespace HospitalManagementSystem.Services
         public static DateTime Today => Now.Date;
 
         /// <summary>
+        /// Safely converts a local hospital timestamp to UTC, guarding against DST spring-forward
+        /// invalid times so ConvertTimeToUtc never throws ArgumentException in DST timezones.
+        /// </summary>
+        public static DateTime ConvertLocalToUtc(DateTime localDateTime)
+        {
+            var unspecified = DateTime.SpecifyKind(localDateTime, DateTimeKind.Unspecified);
+            if (TimeZone.IsInvalidTime(unspecified))
+            {
+                unspecified = unspecified.AddHours(1);
+            }
+            return TimeZoneInfo.ConvertTimeToUtc(unspecified, TimeZone);
+        }
+
+        /// <summary>
         /// Given a local date (in hospital time), returns the start of that day (00:00:00) converted to UTC.
         /// </summary>
         public static DateTime GetStartOfDayUtc(DateTime localDate)
         {
-            var unspecified = DateTime.SpecifyKind(localDate.Date, DateTimeKind.Unspecified);
-            return TimeZoneInfo.ConvertTimeToUtc(unspecified, TimeZone);
+            return ConvertLocalToUtc(localDate.Date);
         }
 
         /// <summary>

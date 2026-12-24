@@ -26,8 +26,8 @@
 
                 <dt class="col-sm-4 text-muted">Schedule</dt>
                 <dd class="col-sm-8">
-                    @Model.AppointmentDatetime.ToLocalTime().ToString("MMM dd, yyyy") <br />
-                    <small class="text-muted">@Model.AppointmentDatetime.ToLocalTime().ToString("hh:mm tt") - @Model.EndTime.ToLocalTime().ToString("hh:mm tt")</small>
+                    @Model.AppointmentDatetime.ToHospitalTime().ToString("MMM dd, yyyy") <br />
+                    <small class="text-muted">@Model.AppointmentDatetime.ToHospitalTime().ToString("hh:mm tt") - @Model.EndTime.ToHospitalTime().ToString("hh:mm tt")</small>
                 </dd>
 
                 <dt class="col-sm-4 text-muted">Reason</dt>

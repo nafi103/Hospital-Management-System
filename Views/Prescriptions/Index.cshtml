@@ -35,8 +35,8 @@
                     {
                         <tr>
                             <td class="ps-4">
-                                <div class="fw-medium">@item.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</div>
-                                <small class="text-muted">@item.CreatedAt.ToLocalTime().ToString("hh:mm tt")</small>
+                                <div class="fw-medium">@item.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")</div>
+                                <small class="text-muted">@item.CreatedAt.ToHospitalTime().ToString("hh:mm tt")</small>
                             </td>
                             <td>
                                 <div class="fw-bold">@item.Patient.FullName</div>

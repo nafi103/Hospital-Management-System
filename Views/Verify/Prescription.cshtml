@@ -164,7 +164,7 @@
                                         <span class="text-muted small">@(string.IsNullOrWhiteSpace(item.Prescription.Diagnosis) ? "General Consultation" : item.Prescription.Diagnosis)</span>
                                     </td>
                                     <td class="font-mono-data small text-muted">
-                                        @item.Prescription.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")
+                                        @item.Prescription.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")
                                     </td>
                                     <td class="text-end">
                                         <a href="@item.VerificationUrl" class="btn btn-sm btn-outline-success me-1" title="Verify HMAC-SHA256 Certificate">

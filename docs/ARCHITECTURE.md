@@ -10,7 +10,7 @@ flowchart TB
 
     subgraph App["ASP.NET Core 10 MVC"]
         Controllers["Controllers<br/>(Patients, Appointments, DoctorDashboard, Bills, Bkash, Portal, Operations, Verify, ...)"]
-        Services["Services<br/>(PhiScrubber, AiProviderResolver, ClinicalAiService, PrescriptionSafetyChecker,<br/>AtcClassificationGraph, LedgerIntegrityService, PrescriptionSecurityService, AcuityQueueService,<br/>News2Calculator, DoctorScheduleService, BkashPaymentService, ApiKeyProtector, DemoDataSeeder)"]
+        Services["Services<br/>(BillingService, PharmacyDispenseService, AdmissionService, OperationSchedulingService,<br/>ConsultationService, ClinicalAccessService, LedgerIntegrityService, ArrivalSummaryWorker,<br/>PhiScrubber, AiProviderResolver, ClinicalAiService, PrescriptionSafetyChecker,<br/>AtcClassificationGraph, PrescriptionSecurityService, AcuityQueueService,<br/>News2Calculator, DoctorScheduleService, BkashPaymentService, ApiKeyProtector, IHospitalClock)"]
         Hubs["SignalR Hubs<br/>(NotificationHub, AiStreamHub)"]
     end
 
@@ -176,14 +176,9 @@ flowchart LR
     LedgerInsert --> BillUpdate["Update Bill.PaidAmount<br/>& Recalculate Totals"]
 ```
 
-- **Cryptographic Hash-Chained Financial Ledger:** Financial payments are never recorded as simple in-place mutations on `Bill.PaidAmount`. Every collection writes an unalterable `PaymentTransaction` row incorporating a cryptographic hash chain:
-  `RowHash = SHA-256(PreviousHash + TransactionId + Amount + TimestampUtc + ProcessedById)`.
-  The genesis transaction links to `"GENESIS_BLOCK"`. A one-click integrity verification tool on `/Reports` re-hashes the chain sequentially in $O(N)$ time, immediately isolating any row manipulated via direct SQL modification.
-- **Online Checkout with bKash:** `BkashPaymentService` integrates with bKash Tokenized Checkout APIs:
-  - Grants and caches the OAuth ID token in `IMemoryCache` for high-throughput efficiency.
-  - Initiates payment creation with dynamic callback and invoice correlation (`MerchantInvoiceNumber = billId`).
-  - Verifies payment status on callback, executes capture, and inserts a `PaymentTransaction` with `PaymentMethod = "bKash"` and the bKash `TrxID`.
-  - IDOR-protected in `BkashController`: ensures only the billing patient or their authorized guardian (or admin) can initiate payment.
+- **Cryptographic Hash-Chained Financial Ledger:** Every collection, refund, or reversal writes an append-only `PaymentTransaction` row (`TransactionType`: `Payment`, `Refund`, `Reversal`; `ReferenceTransactionId` for compensating entries) using unambiguous canonical JSON SHA-256 framing (including `Notes`, `TransactionType`, `ReferenceTransactionId`, and microsecond-truncated UTC timestamps). Appends across different bills are serialized with PostgreSQL `pg_advisory_xact_lock(994201)`. `/Reports` streams ledger verification via `AsAsyncEnumerable()`.
+- **Pre-Capture bKash Checkout (`PaymentIntent`):** `BkashController.Pay` persists a `PaymentIntent` before redirecting. `Callback` verifies ownership/IDOR and `Pending` status *before* calling `ExecutePaymentAsync`, validates invoice/currency/intent/amount, flags post-capture conflicts as `PendingReconciliation`, and handles idempotency via `PostgresException` `23505` on `ix_payment_transactions_transaction_id`. `BkashPaymentService.GrantTokenAsync` uses `SemaphoreSlim` double-checked locking with `QueryPaymentAsync` timeout reconciliation.
+- **Session Revocation, Rate Limiting & DataProtection:** Cookie authentication uses `HttpOnly`, `SameSite=Lax`, env-aware `SecurePolicy`, 30-min non-persistent sliding expiry, and `OnValidatePrincipal` `SecurityStamp` validation (30s `IMemoryCache`). DataProtection keys persist in PostgreSQL `DataProtectionKeys`. Rate limiting protects `/Auth/Login` (`10/min/IP`) and `/Verify/Prescription` (`30/min/IP`), paired with 5-failure/15m account lockout and dummy `BCrypt.Verify` timing guard.
 - **PostgreSQL `xmin` Concurrency Tokens:** `Bill` and `Appointment` entities utilize PostgreSQL's internal `xmin` system column mapped via EF Core's `IsRowVersion()`. If two cashiers record payments simultaneously, or a cashier and an online patient pay concurrently, the second commit fails with a `DbUpdateConcurrencyException`, triggering an immediate transaction rollback and alerting the user before any balance corruption occurs.
 
 ## 5. Clinical Safety Net & Algorithmic Systems

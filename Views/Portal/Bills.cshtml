@@ -69,7 +69,7 @@
                                     <span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle px-2 py-1">Unpaid</span>
                                 }
                             </div>
-                            <small class="text-muted">Issued on @bill.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</small>
+                            <small class="text-muted">Issued on @bill.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")</small>
                         </div>
                         <div class="text-end">
                             <span class="text-muted small d-block">Outstanding Balance</span>
@@ -117,7 +117,7 @@
                                         @foreach (var tx in bill.PaymentTransactions.OrderByDescending(t => t.TransactionDate))
                                         {
                                             <tr>
-                                                <td class="text-muted">@tx.TransactionDate.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt")</td>
+                                                <td class="text-muted">@tx.TransactionDate.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</td>
                                                 <td>
                                                     @if (string.Equals(tx.PaymentMethod, "bKash", StringComparison.OrdinalIgnoreCase))
                                                     {

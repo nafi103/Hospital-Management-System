@@ -454,12 +454,6 @@ else
         if (User.IsInRole("Doctor"))
         {
             assignedDoctorId = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
-            if (string.IsNullOrEmpty(assignedDoctorId))
-            {
-                var dbContext = Context.RequestServices.GetService(typeof(HospitalManagementSystem.Models.ApplicationDbContext)) as HospitalManagementSystem.Models.ApplicationDbContext;
-                var docUser = dbContext?.Users.FirstOrDefault(u => u.FullName == User.Identity.Name);
-                assignedDoctorId = docUser?.Id.ToString();
-            }
         }
         <script>
             window.MySignalRGroupId = "@assignedDoctorId";

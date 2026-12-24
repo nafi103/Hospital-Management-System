@@ -109,6 +109,50 @@ namespace HospitalManagementSystem.Tests.Security
         }
 
         [Fact]
+        public async Task Create_ShortPassword_IsRejected()
+        {
+            var (_, controller) = await CreateTestSetupAsync(currentAdminId: 1);
+            var weakUser = new User
+            {
+                Username = "weakuser",
+                FullName = "Weak Pass",
+                RoleId = 2,
+                Category = "General",
+                Password = "short"
+            };
+
+            var result = await controller.Create(weakUser);
+
+            Assert.IsType<ViewResult>(result);
+            Assert.True(controller.ModelState.ContainsKey("Password"));
+            Assert.Contains("at least 10 characters", controller.ModelState["Password"]!.Errors.First().ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Edit_PasswordChange_RotatesSecurityStamp()
+        {
+            var (context, controller) = await CreateTestSetupAsync(currentAdminId: 1);
+            var target = await context.Users.AsNoTracking().FirstAsync(u => u.Id == 10);
+            var oldStamp = target.SecurityStamp;
+
+            var edit = new User
+            {
+                Id = target.Id,
+                Username = target.Username,
+                FullName = target.FullName,
+                RoleId = target.RoleId,
+                Category = target.Category,
+                Password = "NewStrongPassword!2026"
+            };
+
+            var result = await controller.Edit(target.Id, edit);
+            Assert.IsType<RedirectToActionResult>(result);
+
+            var updated = await context.Users.AsNoTracking().FirstAsync(u => u.Id == 10);
+            Assert.NotEqual(oldStamp, updated.SecurityStamp);
+        }
+
+        [Fact]
         public async Task Edit_MultipleAdmins_SelfDemotion_IsRejected()
         {
             // Arrange: Add a second admin so sole admin check passes

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
@@ -100,14 +101,27 @@ namespace HospitalManagementSystem.Controllers
             var userId = CurrentUserId();
             var now = DateTime.UtcNow;
 
-            var keyToUse = !string.IsNullOrWhiteSpace(apiKey)
-                ? apiKey.Trim()
-                : (existing != null ? _protector.Unprotect(existing.EncryptedApiKey) : null);
+            string? keyToUse = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : null;
 
             if (existing == null && string.IsNullOrWhiteSpace(keyToUse))
             {
                 TempData["ErrorMessage"] = "An API key is required to add a new provider.";
                 return RedirectToAction(nameof(Index));
+            }
+
+            // Only decrypt the stored key when actually needed (saving as enabled without providing a new key).
+            // Allows admins to disable or rotate a corrupted/undecryptable key safely.
+            if (isEnabled && string.IsNullOrWhiteSpace(keyToUse) && existing != null)
+            {
+                try
+                {
+                    keyToUse = _protector.Unprotect(existing.EncryptedApiKey);
+                }
+                catch (CryptographicException)
+                {
+                    TempData["ErrorMessage"] = $"Stored API key for {provider} could not be decrypted with the current DataProtection keyring. Please enter a fresh API key (or disable this provider).";
+                    return RedirectToAction(nameof(Index));
+                }
             }
 
             // Pre-flight connectivity check if the provider is being saved as enabled
@@ -173,9 +187,19 @@ namespace HospitalManagementSystem.Controllers
             }
 
             var existing = await _context.AiProviderSettings.FirstOrDefaultAsync(s => s.Provider == provider);
-            var keyToTest = !string.IsNullOrWhiteSpace(apiKey)
-                ? apiKey.Trim()
-                : (existing != null ? _protector.Unprotect(existing.EncryptedApiKey) : null);
+            string? keyToTest = !string.IsNullOrWhiteSpace(apiKey) ? apiKey.Trim() : null;
+            if (string.IsNullOrWhiteSpace(keyToTest) && existing != null)
+            {
+                try
+                {
+                    keyToTest = _protector.Unprotect(existing.EncryptedApiKey);
+                }
+                catch (CryptographicException)
+                {
+                    TempData["ErrorMessage"] = $"Stored API key for {provider} could not be decrypted. Please enter a new API key to replace it.";
+                    return RedirectToAction(nameof(Index));
+                }
+            }
 
             if (string.IsNullOrWhiteSpace(keyToTest))
             {

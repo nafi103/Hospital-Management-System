@@ -69,23 +69,33 @@ namespace HospitalManagementSystem.Controllers
                 .Take(5)
                 .ToListAsync();
 
-            // Load visual bed grid for front-desk occupancy map
-            var activeTransfers = await _context.BedTransfers
-                .Where(bt => bt.EndDate == null)
-                .Include(bt => bt.Admission)
-                    .ThenInclude(a => a.Patient)
-                .ToListAsync();
-
+            // Load visual bed grid for front-desk occupancy map (scoped to the 12 displayed beds, AsNoTracking)
             var allBeds = await _context.Beds
+                .AsNoTracking()
                 .OrderBy(b => b.Category)
                 .ThenBy(b => b.BedNumber)
                 .Take(12)
                 .ToListAsync();
 
+            var displayedBedIds = allBeds.Select(b => b.Id).ToList();
+            var activeTransfers = await _context.BedTransfers
+                .AsNoTracking()
+                .Where(bt => bt.EndDate == null && displayedBedIds.Contains(bt.BedId))
+                .Select(bt => new
+                {
+                    bt.BedId,
+                    bt.AdmissionId,
+                    AdmissionDate = bt.Admission != null ? (DateTime?)bt.Admission.AdmissionDate : null,
+                    PatientName = bt.Admission != null && bt.Admission.Patient != null ? bt.Admission.Patient.FullName : null,
+                    Uhid = bt.Admission != null && bt.Admission.Patient != null ? bt.Admission.Patient.Uhid : null
+                })
+                .ToListAsync();
+
+            var transferByBed = activeTransfers.ToDictionary(t => t.BedId);
             var now = DateTime.UtcNow;
             var bedGrid = allBeds.Select(b => {
-                var transfer = activeTransfers.FirstOrDefault(t => t.BedId == b.Id);
-                var admitted = transfer?.Admission?.AdmissionDate;
+                transferByBed.TryGetValue(b.Id, out var transfer);
+                var admitted = transfer?.AdmissionDate;
                 var losDays = admitted.HasValue ? Math.Max(1, (int)(now - admitted.Value).TotalDays) : 0;
 
                 return new ReceptionBedCardDto
@@ -95,8 +105,8 @@ namespace HospitalManagementSystem.Controllers
                     Ward = b.Category.ToString(),
                     Category = b.Category,
                     IsOccupied = transfer != null,
-                    PatientName = transfer?.Admission?.Patient?.FullName,
-                    Uhid = transfer?.Admission?.Patient?.Uhid,
+                    PatientName = transfer?.PatientName,
+                    Uhid = transfer?.Uhid,
                     AdmissionId = transfer?.AdmissionId,
                     AdmittedAt = admitted,
                     LengthOfStayDays = losDays

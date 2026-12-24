@@ -37,8 +37,8 @@
                 </div>
                 <div class="text-end">
                     <div class="text-muted small">Date Recorded</div>
-                    <div class="fw-bold">@Model.RecordedAt.ToLocalTime().ToString("MMM dd, yyyy")</div>
-                    <small class="text-muted">@Model.RecordedAt.ToLocalTime().ToString("hh:mm tt")</small>
+                    <div class="fw-bold">@Model.RecordedAt.ToHospitalTime().ToString("MMM dd, yyyy")</div>
+                    <small class="text-muted">@Model.RecordedAt.ToHospitalTime().ToString("hh:mm tt")</small>
                 </div>
             </div>
 

@@ -480,7 +480,7 @@ namespace HospitalManagementSystem.Controllers
                 reason = string.IsNullOrEmpty(appointment.ReasonForVisit) ? "No reason specified." : appointment.ReasonForVisit,
                 patientId = appointment.PatientId,
                 doctorId = appointment.DoctorId,
-                time = appointment.UpdatedAt.ToLocalTime().ToString("hh:mm tt"),
+                time = appointment.UpdatedAt.ToHospitalTime().ToString("hh:mm tt"),
                 triage = latestVital?.TriagePriority?.ToString(),
                 vitalsSummary = latestVital == null ? null :
                     $"BP {latestVital.SystolicBp}/{latestVital.DiastolicBp} · HR {latestVital.HeartRate} · SpO2 {latestVital.Spo2}% · Temp {latestVital.Temperature}°C · RR {latestVital.RespiratoryRate}"

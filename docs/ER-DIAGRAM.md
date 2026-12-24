@@ -1,6 +1,6 @@
 # Entity-Relationship Diagram
 
-All 19 tables in the schema, derived directly from `Models/ApplicationDbContext.cs`
+All **23 tables** in the hardened PostgreSQL schema, derived directly from `Models/ApplicationDbContext.cs`
 (`OnModelCreating`) and each model's `[ForeignKey]` attributes — not from naming convention,
 since several foreign keys use non-conventional names that EF's default convention wouldn't
 infer on its own (see [Notable relationships](#notable-relationships) below).
@@ -47,13 +47,19 @@ erDiagram
     USER ||--o{ BILL : "approves discount (optional)"
     BILL ||--o{ BILLITEM : "contains"
     BILL ||--o{ PAYMENTTRANSACTION : "paid via"
+    BILL ||--o{ PAYMENTINTENT : "checkout intent"
+    USER ||--o{ PAYMENTINTENT : "initiates"
     USER ||--o{ PAYMENTTRANSACTION : "processed by (cashier, optional)"
+    PAYMENTTRANSACTION ||--o{ PAYMENTTRANSACTION : "refund/reversal ref"
 
     PATIENT ||--o{ AISUGGESTION : "subject of"
     USER ||--o{ AISUGGESTION : "reviews (optional)"
 
     PATIENT ||--o{ OPERATION : "undergoes"
     USER ||--o{ OPERATION : "performs (surgeon)"
+    OPERATINGTHEATRE ||--o{ OPERATION : "hosts"
+    ADMISSION ||--o{ OPERATION : "linked admission"
+    BED ||--o{ OPERATION : "reserved recovery bed"
 
     USER ||--o{ AIPROVIDERSETTING : "updates (optional)"
 
@@ -67,6 +73,12 @@ erDiagram
         int RoleId FK
         string Username UK
         string PasswordHash
+        string SecurityStamp "session revocation token"
+        int FailedLoginCount
+        datetime LockoutEndUtc "nullable"
+        bool MustChangePassword
+        bool IsArchived "soft delete filter"
+        datetime ArchivedAt "nullable"
         string FullName
         int AssignedDoctorId FK "nullable, self-ref"
     }
@@ -75,6 +87,10 @@ erDiagram
         string Uhid UK
         bool IsChild
         string FullName "nullable for infants"
+        string ContactInfo "varchar(20) E.164"
+        string EmergencyContactPhone "varchar(20) E.164"
+        bool IsArchived "soft delete filter"
+        datetime ArchivedAt "nullable"
         int RegisteredById FK "nullable"
         int UserId FK "nullable, unique - portal login"
         int GuardianPatientId FK "nullable, self-ref"
@@ -113,8 +129,25 @@ erDiagram
         int Id PK
         int PatientId FK
         int SurgeonId FK
+        int OperatingTheatreId FK "nullable"
+        int AdmissionId FK "nullable"
+        int ReservedRecoveryBedId FK "nullable"
+        string OtRoom
         datetime OperationDatetime
+        datetime EndTime "nullable"
+        decimal ProcedureFee "numeric(18,2)"
         OperationStatus Status
+    }
+    OPERATINGTHEATRE {
+        int Id PK
+        string Code UK
+        string Name
+        bool IsActive
+    }
+    DATAPROTECTIONKEY {
+        int Id PK
+        string FriendlyName "nullable"
+        string Xml "nullable"
     }
     MEDICINE {
         int Id PK
@@ -175,14 +208,26 @@ erDiagram
     PAYMENTTRANSACTION {
         int Id PK
         int BillId FK
-        decimal Amount
+        PaymentTransactionType TransactionType "Payment=0, Refund=1, Reversal=2"
+        int ReferenceTransactionId FK "nullable, self-ref for Refund/Reversal"
+        decimal Amount "numeric(18,2), CHECK > 0"
         string PaymentMethod
         string TransactionId "nullable, filtered unique index for idempotency"
         int ProcessedById FK "nullable"
-        datetime TransactionDate
+        datetime TransactionDate "microsecond UTC"
         string Notes "nullable"
-        string PreviousHash "SHA-256 cryptographic chain"
-        string RowHash "SHA-256 cryptographic chain"
+        string PreviousHash "unique filtered index, SHA-256 chain"
+        string RowHash "SHA-256 canonical JSON hash"
+    }
+    PAYMENTINTENT {
+        int Id PK
+        string PaymentId UK
+        int BillId FK
+        int InitiatedByUserId FK
+        decimal ExpectedAmount "numeric(18,2)"
+        string Currency
+        PaymentIntentStatus Status
+        string CompletedTrxId "nullable"
     }
     PATIENTVITAL {
         int Id PK
@@ -248,7 +293,9 @@ files cold:
 | `Operation.SurgeonId` | `User` | Domain-specific role name, not a generic "doctor" |
 | `Bill.DiscountApprovedById` | `User` | Records *who* approved a discount, for audit — not who created the bill |
 | `PaymentTransaction.ProcessedById` | `User` | Staff member or cashier who processed or received the payment (`Restrict`) |
-| `PaymentTransaction.BillId` | `Bill` | Ledger line items belonging to an invoice (`Cascade`) |
+| `PaymentTransaction.BillId` | `Bill` | Ledger line items belonging to an invoice (`Restrict` — protects financial audit trails) |
+| `PaymentTransaction.ReferenceTransactionId` | `PaymentTransaction` (self-ref) | Links append-only `Refund`/`Reversal` entries to their original `Payment` (`Restrict`) |
+| `BillItem.PrescriptionId` / `OperationId` / `BedTransferId` | Source tables | Typed FKs replacing fragile Regex parsing; filtered unique indexes prevent double-billing |
 | `Prescription.DispensedById` | `User` | Pharmacist who dispensed the prescription and adjusted stock (`Restrict`) |
 | `Prescription.DiscontinuedById` | `User` | Doctor who cancelled or discontinued the prescription therapy (`Restrict`) |
 | `Prescription.AppointmentId` | `Appointment` | Optional appointment context; configured with `OnDelete(SetNull)` so deleting an appointment does not purge prescription audit trails |
@@ -264,7 +311,9 @@ All clinical and user relationships use `OnDelete(DeleteBehavior.Restrict)` rath
 
 ## Concurrency tokens and shadow columns
 
-- **PostgreSQL `xmin` Concurrency Tokens:** `Appointment.Version` and `Bill.Version` map PostgreSQL's native `xmin` hidden system column via `.Property(x => x.Version).IsRowVersion()`. EF Core includes `xmin` in `WHERE` clauses of `UPDATE` queries to guarantee atomic collision detection (e.g. double-booking a doctor's slot or simultaneous bill payments).
+- **PostgreSQL `xmin` Concurrency Tokens:** `Appointment.Version`, `Bill.Version`, `MedicineBatch.Version`, and `Prescription.Version` map PostgreSQL's native `xmin` hidden system column via `.Property(x => x.Version).IsRowVersion()`. Raw `FOR UPDATE` queries against `MedicineBatches` explicitly project `xmin` alongside columns.
+- **PostgreSQL `btree_gist` Exclusion & Filtered Unique Indexes:** `ex_appointments_doctor_no_overlap` prevents overlapping active appointments per doctor (`23P01`), backed by `ix_appointments_doctor_slot_active` (`WHERE "Status" NOT IN (1, 2)`), `ix_admissions_patient_active`, `ix_bed_transfers_bed_active`, `ix_bed_transfers_admission_active`, `ix_medicine_batches_medicine_batch_number`, and `ix_payment_transactions_previous_hash`.
+- **PostgreSQL `CHECK` Constraints & Native `jsonb`:** 18 `CHECK` constraints enforce non-negative stock/prices, positive bill/payment amounts, valid date orderings, no self-guardians/self-assigned doctors, and refund/reversal reference rules. JSON payloads (`AiSuggestions.*`, `Prescriptions.SafetyWarningsJson`) use native `jsonb`, and phone numbers use E.164 `varchar(20)`.
 - **Allergy Normalization Shadow Column:** `PatientAllergy` includes a computed shadow column `SubstanceNormalized` defined as `lower(btrim("Substance"))` with a unique composite index on `(PatientId, SubstanceNormalized)`, preventing duplicate allergy entries regardless of case or whitespace variance.
 
 ## Surgical Theatre & Multi-Resource Scheduling

@@ -29,12 +29,24 @@ namespace HospitalManagementSystem.Controllers
         }
 
         // GET: Bills
-        public async Task<IActionResult> Index()
+        public async Task<IActionResult> Index(int page = 1, int pageSize = 50)
         {
-            var bills = await _context.Bills
-                .Include(b => b.Patient)
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 10, 200);
+
+            var query = _context.Bills.AsNoTracking().Include(b => b.Patient);
+            var totalCount = await query.CountAsync();
+            var bills = await query
                 .OrderByDescending(b => b.CreatedAt)
+                .Skip((page - 1) * pageSize)
+                .Take(pageSize)
                 .ToListAsync();
+
+            ViewBag.CurrentPage = page;
+            ViewBag.PageSize = pageSize;
+            ViewBag.TotalCount = totalCount;
+            ViewBag.TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+
             return View(bills);
         }
 

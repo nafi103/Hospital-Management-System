@@ -54,7 +54,7 @@
         <h6 class="fw-bold mb-1"><i class="bi @(isCancelled ? "bi-x-octagon" : "bi-slash-circle") me-1"></i> @(isCancelled ? "Prescription Cancelled" : "Medication Therapy Discontinued")</h6>
         <div class="small">
             <strong>Reason:</strong> @(string.IsNullOrWhiteSpace(Model.DiscontinuationReason) ? "No reason specified." : Model.DiscontinuationReason) &middot;
-            <span class="text-muted">Recorded by @(Model.DiscontinuedBy?.FullName ?? "Physician") on @(Model.DiscontinuedAt?.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt"))</span>
+            <span class="text-muted">Recorded by @(Model.DiscontinuedBy?.FullName ?? "Physician") on @(Model.DiscontinuedAt?.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt"))</span>
         </div>
     </div>
 }
@@ -111,7 +111,7 @@
             <div class="mb-4">
                 <label class="text-muted small mb-1">Prescribed By</label>
                 <div class="fw-medium"><i class="bi bi-heart-pulse text-primary me-1"></i> @Model.Doctor?.FullName</div>
-                <div class="text-muted small mt-1">@Model.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt")</div>
+                <div class="text-muted small mt-1">@Model.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</div>
             </div>
 
             @if (Model.Status == PrescriptionStatus.Dispensed)
@@ -121,7 +121,7 @@
                     <div class="fw-medium"><i class="bi bi-person-check text-success me-1"></i> @(Model.DispensedBy?.FullName ?? "Pharmacy Staff")</div>
                     @if (Model.DispensedAt.HasValue)
                     {
-                        <div class="text-muted small mt-1">@Model.DispensedAt.Value.ToLocalTime().ToString("MMM dd, yyyy hh:mm tt")</div>
+                        <div class="text-muted small mt-1">@Model.DispensedAt.Value.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</div>
                     }
                 </div>
             }

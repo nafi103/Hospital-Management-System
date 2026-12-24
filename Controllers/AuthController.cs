@@ -1,24 +1,47 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc;
-
-using HospitalManagementSystem.Models;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging;
+using HospitalManagementSystem.Models;
 
 namespace HospitalManagementSystem.Controllers
 {
     public class AuthController : Controller
     {
+        public const int MaxFailedLoginAttempts = 5;
+        public const int LockoutMinutes = 15;
+        public const int MinPasswordLength = 10;
+
+        // Pre-computed dummy BCrypt hash used when a username is not found so login response
+        // timing stays consistent and does not leak account existence.
+        private static readonly string DummyPasswordHash =
+            BCrypt.Net.BCrypt.HashPassword("dummy-timing-guard-never-matches-real-user", workFactor: 11);
+
         private readonly ApplicationDbContext _context;
         private readonly IWebHostEnvironment _environment;
+        private readonly IMemoryCache? _cache;
+        private readonly ILogger<AuthController>? _logger;
 
-        public AuthController(ApplicationDbContext context, IWebHostEnvironment environment)
+        public AuthController(
+            ApplicationDbContext context,
+            IWebHostEnvironment environment,
+            IMemoryCache? cache = null,
+            ILogger<AuthController>? logger = null)
         {
             _context = context;
             _environment = environment;
+            _cache = cache;
+            _logger = logger;
         }
 
         [HttpGet]
@@ -35,6 +58,7 @@ namespace HospitalManagementSystem.Controllers
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth-login")]
         public async Task<IActionResult> Login(string username, string password)
         {
             if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
@@ -44,38 +68,138 @@ namespace HospitalManagementSystem.Controllers
             }
 
             var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Username == username);
-            bool validPassword = false;
-            if (user != null && !string.IsNullOrEmpty(user.PasswordHash))
+
+            if (user != null && user.LockoutEndUtc.HasValue && user.LockoutEndUtc.Value > DateTime.UtcNow)
             {
-                try
-                {
-                    validPassword = BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
-                }
-                catch (BCrypt.Net.SaltParseException)
-                {
-                    validPassword = false;
-                }
+                _logger?.LogWarning("Blocked login attempt for locked account {Username}", username);
+                ViewBag.Error = "Account is temporarily locked due to repeated failed attempts. Please try again later.";
+                return View();
+            }
+
+            var hashToVerify = (user != null && !string.IsNullOrEmpty(user.PasswordHash))
+                ? user.PasswordHash
+                : DummyPasswordHash;
+
+            bool validPassword;
+            try
+            {
+                validPassword = BCrypt.Net.BCrypt.Verify(password, hashToVerify);
+            }
+            catch (BCrypt.Net.SaltParseException)
+            {
+                validPassword = false;
             }
 
             if (user == null || user.Role == null || !validPassword)
             {
+                if (user != null)
+                {
+                    user.FailedLoginCount++;
+                    if (user.FailedLoginCount >= MaxFailedLoginAttempts)
+                    {
+                        user.LockoutEndUtc = DateTime.UtcNow.AddMinutes(LockoutMinutes);
+                        user.FailedLoginCount = 0;
+                        _logger?.LogWarning("Account {Username} locked out for {Minutes} minutes after {Max} failed attempts",
+                            user.Username, LockoutMinutes, MaxFailedLoginAttempts);
+                    }
+                    user.UpdatedAt = DateTime.UtcNow;
+                    await _context.SaveChangesAsync();
+                }
+
                 ViewBag.Error = "Invalid username or password";
                 return View();
             }
 
+            // Reset lockout counters on successful sign-in
+            if (user.FailedLoginCount > 0 || user.LockoutEndUtc.HasValue)
+            {
+                user.FailedLoginCount = 0;
+                user.LockoutEndUtc = null;
+                user.UpdatedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+            }
+
             await SignInUserAsync(user);
+
+            if (user.MustChangePassword)
+            {
+                TempData["WarningMessage"] = "You must change your temporary password before continuing.";
+                return RedirectToAction(nameof(ChangePassword));
+            }
+
             return RedirectAfterLogin(user.Role.RoleName);
         }
 
-        // Demo-only shortcut so a presenter can switch roles without remembering
-        // passwords. Restricted to Development so it can never be reached once the
-        // app is actually deployed, and the role string is matched against an
-        // explicit whitelist - an unrecognized value used to fall through to the
-        // "admin" account, which would have made this an anonymous privilege
-        // escalation to Admin in production.
+        [HttpGet]
+        [Authorize]
+        public IActionResult ChangePassword()
+        {
+            return View();
+        }
+
+        [HttpPost]
+        [Authorize]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ChangePassword(string currentPassword, string newPassword, string confirmPassword)
+        {
+            var userIdStr = User.FindFirst("UserId")?.Value;
+            if (!int.TryParse(userIdStr, out int userId))
+            {
+                return Forbid();
+            }
+
+            if (string.IsNullOrEmpty(newPassword) || newPassword.Length < MinPasswordLength)
+            {
+                ViewBag.Error = $"New password must be at least {MinPasswordLength} characters long.";
+                return View();
+            }
+
+            if (!string.Equals(newPassword, confirmPassword, StringComparison.Ordinal))
+            {
+                ViewBag.Error = "New password and confirmation do not match.";
+                return View();
+            }
+
+            var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Id == userId);
+            if (user == null || user.Role == null)
+            {
+                return NotFound();
+            }
+
+            bool validCurrent;
+            try
+            {
+                validCurrent = !string.IsNullOrEmpty(user.PasswordHash) &&
+                               BCrypt.Net.BCrypt.Verify(currentPassword ?? string.Empty, user.PasswordHash);
+            }
+            catch (BCrypt.Net.SaltParseException)
+            {
+                validCurrent = false;
+            }
+
+            if (!validCurrent)
+            {
+                ViewBag.Error = "Current password is incorrect.";
+                return View();
+            }
+
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+            user.MustChangePassword = false;
+            user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            _cache?.Remove($"user-stamp-{user.Id}");
+            await SignInUserAsync(user);
+
+            TempData["SuccessMessage"] = "Password updated successfully.";
+            return RedirectAfterLogin(user.Role.RoleName);
+        }
+
         [HttpPost]
         [AllowAnonymous]
         [ValidateAntiForgeryToken]
+        [EnableRateLimiting("auth-login")]
         public async Task<IActionResult> MockLogin(string role)
         {
             if (!_environment.IsDevelopment())
@@ -86,7 +210,6 @@ namespace HospitalManagementSystem.Controllers
             User? user = null;
             if (role == "Patient")
             {
-                // Prefer Rahim Uddin's seeded demo patient account, or fallback dynamically to the first linked patient
                 user = await _context.Users
                     .Include(u => u.Role)
                     .FirstOrDefaultAsync(u => u.Role.RoleName == "Patient" && u.FullName == "Rahim Uddin" && _context.Patients.Any(p => p.UserId == u.Id))
@@ -158,11 +281,18 @@ namespace HospitalManagementSystem.Controllers
 
         private async Task SignInUserAsync(User user)
         {
+            if (string.IsNullOrEmpty(user.SecurityStamp))
+            {
+                user.SecurityStamp = Guid.NewGuid().ToString("N");
+                await _context.SaveChangesAsync();
+            }
+
             var claims = new List<Claim>
             {
                 new Claim(ClaimTypes.Name, user.FullName),
                 new Claim(ClaimTypes.Role, user.Role.RoleName),
-                new Claim("UserId", user.Id.ToString())
+                new Claim("UserId", user.Id.ToString()),
+                new Claim("SecurityStamp", user.SecurityStamp)
             };
 
             if (user.AssignedDoctorId.HasValue)
@@ -172,10 +302,15 @@ namespace HospitalManagementSystem.Controllers
 
             var claimsIdentity = new ClaimsIdentity(claims, CookieAuthenticationDefaults.AuthenticationScheme);
 
+            // Staff sessions are non-persistent (30m sliding expiry); patient portal uses session cookie too for security.
             await HttpContext.SignInAsync(
                 CookieAuthenticationDefaults.AuthenticationScheme,
                 new ClaimsPrincipal(claimsIdentity),
-                new AuthenticationProperties { IsPersistent = true });
+                new AuthenticationProperties
+                {
+                    IsPersistent = false,
+                    ExpiresUtc = DateTimeOffset.UtcNow.AddMinutes(30)
+                });
         }
     }
 }

@@ -32,6 +32,13 @@ namespace HospitalManagementSystem.Models
         public bool IsArchived { get; set; }
         public DateTime? ArchivedAt { get; set; }
 
+        [StringLength(64)]
+        public string SecurityStamp { get; set; } = Guid.NewGuid().ToString("N");
+
+        public int FailedLoginCount { get; set; }
+        public DateTime? LockoutEndUtc { get; set; }
+        public bool MustChangePassword { get; set; }
+
         public int? AssignedDoctorId { get; set; }
         public User? AssignedDoctor { get; set; }
     }

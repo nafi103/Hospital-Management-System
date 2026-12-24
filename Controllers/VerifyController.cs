@@ -6,6 +6,7 @@ using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 
@@ -111,6 +112,7 @@ namespace HospitalManagementSystem.Controllers
         }
 
         [HttpGet]
+        [EnableRateLimiting("verify-rx")]
         public async Task<IActionResult> Prescription(int id, string? uhid, long? ts, string? sig)
         {
             var isInitial = (id <= 0 && string.IsNullOrWhiteSpace(uhid) && ts == null && string.IsNullOrWhiteSpace(sig));

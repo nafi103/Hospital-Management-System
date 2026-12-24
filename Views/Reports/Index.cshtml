@@ -119,7 +119,7 @@
                     </div>
                     <div class="text-muted" style="font-size: 0.7rem;">Prev: <span class="text-secondary">@shortPrev...</span></div>
                     <div class="text-muted" style="font-size: 0.7rem;">Hash: <span class="text-primary fw-bold">@shortHash...</span></div>
-                    <div class="text-muted mt-1" style="font-size: 0.6875rem;">@blk.PaymentMethod &bull; @blk.TransactionDate.ToLocalTime().ToString("MMM dd HH:mm")</div>
+                    <div class="text-muted mt-1" style="font-size: 0.6875rem;">@blk.PaymentMethod &bull; @blk.TransactionDate.ToHospitalTime().ToString("MMM dd HH:mm")</div>
                 </div>
 
                 @if (b > 0)

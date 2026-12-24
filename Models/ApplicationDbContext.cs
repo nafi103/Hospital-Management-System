@@ -1,8 +1,9 @@
+using Microsoft.AspNetCore.DataProtection.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 
 namespace HospitalManagementSystem.Models
 {
-    public class ApplicationDbContext : DbContext
+    public class ApplicationDbContext : DbContext, IDataProtectionKeyContext
     {
         public ApplicationDbContext(DbContextOptions<ApplicationDbContext> options) : base(options)
         {
@@ -30,6 +31,7 @@ namespace HospitalManagementSystem.Models
         public DbSet<AiSuggestion> AiSuggestions { get; set; }
         public DbSet<AiProviderSetting> AiProviderSettings { get; set; }
         public DbSet<MedicineBatch> MedicineBatches { get; set; }
+        public DbSet<DataProtectionKey> DataProtectionKeys { get; set; } = null!;
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
@@ -478,6 +480,7 @@ namespace HospitalManagementSystem.Models
                     Username = "admin",
                     FullName = "System Admin",
                     Category = "Management",
+                    SecurityStamp = "seed-security-stamp-admin-000001",
                     CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc),
                     UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc)
                 },
@@ -487,6 +490,7 @@ namespace HospitalManagementSystem.Models
                     Username = "drmock",
                     FullName = "Dr. Mock",
                     Category = "Consultant",
+                    SecurityStamp = "seed-security-stamp-drmock-000100",
                     CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc),
                     UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc)
                 },
@@ -496,6 +500,7 @@ namespace HospitalManagementSystem.Models
                     Username = "pharmacistmock",
                     FullName = "Pharmacist Mock",
                     Category = "Pharmacy",
+                    SecurityStamp = "seed-security-stamp-pharm-001010",
                     CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc),
                     UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc)
                 }

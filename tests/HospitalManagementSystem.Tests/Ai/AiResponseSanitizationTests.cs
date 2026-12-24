@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using HospitalManagementSystem.Hubs;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Services.Contracts;
@@ -54,7 +55,7 @@ namespace HospitalManagementSystem.Tests.Ai
             );
             await context.SaveChangesAsync();
 
-            var resolver = new AiProviderResolver(context, protector, providers);
+            var resolver = new AiProviderResolver(context, protector, providers, NullLogger<AiProviderResolver>.Instance);
             var service = new ClinicalAiService(context, scrubber, cache, hubContext, resolver);
 
             return (service, (TestHubClients)hubContext.Clients, context, protector);

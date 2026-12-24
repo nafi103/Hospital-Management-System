@@ -68,45 +68,76 @@ namespace HospitalManagementSystem.Controllers
         // GET: Reports/ExportAppointmentsCsv?from=...&to=...
         public async Task<IActionResult> ExportAppointmentsCsv(DateTime? from, DateTime? to)
         {
-            var model = await BuildModelAsync(from, to);
+            var (fromDate, toDate, fromDateUtc, toDateExclusiveUtc) = NormalizeDateRange(from, to);
+
+            // Isolated query: fetch only Appointments rather than running the full Reports dashboard aggregate
+            var appointmentsInRange = await _context.Appointments
+                .AsNoTracking()
+                .Where(a => a.AppointmentDatetime >= fromDateUtc && a.AppointmentDatetime < toDateExclusiveUtc)
+                .Select(a => new { a.AppointmentDatetime, a.Status })
+                .ToListAsync();
+
+            var appointmentsByDate = appointmentsInRange
+                .GroupBy(a => HospitalClock.ToHospitalLocal(a.AppointmentDatetime).Date)
+                .ToDictionary(g => g.Key, g => g.ToList());
 
             var csv = new StringBuilder();
             csv.AppendLine("Date,Scheduled,Completed,Cancelled,InConsultation,Total");
-            foreach (var point in model.AppointmentVolume)
+            for (var day = fromDate; day <= toDate; day = day.AddDays(1))
             {
-                csv.AppendLine($"{point.Date:yyyy-MM-dd},{point.Scheduled},{point.Completed},{point.Cancelled},{point.InConsultation},{point.Total}");
+                var dayItems = appointmentsByDate.GetValueOrDefault(day);
+                var scheduled = dayItems?.Count(x => x.Status == AppointmentStatus.Scheduled) ?? 0;
+                var completed = dayItems?.Count(x => x.Status == AppointmentStatus.Completed) ?? 0;
+                var cancelled = dayItems?.Count(x => x.Status == AppointmentStatus.Cancelled) ?? 0;
+                var inConsult = dayItems?.Count(x => x.Status == AppointmentStatus.InConsultation) ?? 0;
+                csv.AppendLine($"{day:yyyy-MM-dd},{scheduled},{completed},{cancelled},{inConsult},{scheduled + completed + cancelled + inConsult}");
             }
 
             var bytes = Encoding.UTF8.GetBytes(csv.ToString());
-            var fileName = $"appointment-volume_{model.FromDate:yyyyMMdd}-{model.ToDate:yyyyMMdd}.csv";
+            var fileName = $"appointment-volume_{fromDate:yyyyMMdd}-{toDate:yyyyMMdd}.csv";
             return File(bytes, "text/csv", fileName);
+        }
+
+        private static (DateTime FromDate, DateTime ToDate, DateTime FromUtc, DateTime ToExclusiveUtc) NormalizeDateRange(DateTime? from, DateTime? to)
+        {
+            var toDate = (to ?? HospitalClock.Today).Date;
+            var fromDate = (from ?? toDate.AddDays(-13)).Date;
+            if (fromDate > toDate)
+            {
+                (fromDate, toDate) = (toDate, fromDate);
+            }
+            // Hard cap at 366 days to protect DB & memory against unbounded range scans
+            if ((toDate - fromDate).TotalDays > 365)
+            {
+                fromDate = toDate.AddDays(-365);
+            }
+            return (fromDate, toDate, HospitalClock.GetStartOfDayUtc(fromDate), HospitalClock.GetEndOfDayUtc(toDate));
         }
 
         private async Task<ReportsViewModel> BuildModelAsync(DateTime? from, DateTime? to)
         {
-            var toDate = (to ?? HospitalClock.Today).Date;
-            var fromDate = (from ?? toDate.AddDays(-13)).Date;
-            // Inclusive of the whole "to" day, converted to hospital timezone UTC bounds.
-            var fromDateUtc = HospitalClock.GetStartOfDayUtc(fromDate);
-            var toDateExclusiveUtc = HospitalClock.GetEndOfDayUtc(toDate);
+            var (fromDate, toDate, fromDateUtc, toDateExclusiveUtc) = NormalizeDateRange(from, to);
 
             var model = new ReportsViewModel { FromDate = fromDate, ToDate = toDate };
 
-            var billsQuery = _context.Bills
-                .Where(b => b.CreatedAt >= fromDateUtc && b.CreatedAt < toDateExclusiveUtc);
+            var totalBilled = await _context.Bills
+                .AsNoTracking()
+                .Where(b => b.CreatedAt >= fromDateUtc && b.CreatedAt < toDateExclusiveUtc)
+                .SumAsync(b => (decimal?)b.NetTotal) ?? 0m;
 
-            var billStats = await billsQuery
-                .GroupBy(b => 1)
-                .Select(g => new
-                {
-                    TotalBilled = g.Sum(b => b.NetTotal),
-                    TotalCollected = g.Sum(b => b.PaidAmount)
-                })
-                .FirstOrDefaultAsync();
+            // Cash-date accounting: net collected strictly by PaymentTransaction.TransactionDate
+            // (Payments positive, Refunds/Reversals negative)
+            var txInRange = await _context.PaymentTransactions
+                .AsNoTracking()
+                .Where(t => t.TransactionDate >= fromDateUtc && t.TransactionDate < toDateExclusiveUtc)
+                .Select(t => new { t.TransactionType, t.Amount })
+                .ToListAsync();
 
-            model.TotalBilled = billStats?.TotalBilled ?? 0m;
-            model.TotalCollected = billStats?.TotalCollected ?? 0m;
-            model.TotalOutstanding = model.TotalBilled - model.TotalCollected;
+            var totalCollected = txInRange.Sum(t => t.TransactionType == PaymentTransactionType.Payment ? t.Amount : -t.Amount);
+
+            model.TotalBilled = totalBilled;
+            model.TotalCollected = totalCollected;
+            model.TotalOutstanding = Math.Max(0m, totalBilled - totalCollected);
 
             var revenueByDepartment = from bi in _context.BillItems
                                        join b in _context.Bills on bi.BillId equals b.Id
@@ -209,17 +240,18 @@ namespace HospitalManagementSystem.Controllers
 
             PopulateSafetyMetrics(model, prescriptionsInRange);
 
-            // FEFO Pharmacy Batches: Near-expiry and expired alerts
-            var nowUtc = DateTime.UtcNow;
-            var thirtyDaysFromNow = nowUtc.AddDays(30);
+            // FEFO Pharmacy Batches: Near-expiry and expired alerts using HospitalClock.Today
+            var todayLocal = HospitalClock.Today;
+            var thirtyDaysFromNowUtc = HospitalClock.GetEndOfDayUtc(todayLocal.AddDays(30));
 
             var expiringBatches = await _context.MedicineBatches
+                .AsNoTracking()
                 .Include(b => b.Medicine)
-                .Where(b => b.QuantityRemaining > 0 && b.ExpiryDate <= thirtyDaysFromNow)
+                .Where(b => b.QuantityRemaining > 0 && b.ExpiryDate < thirtyDaysFromNowUtc)
                 .OrderBy(b => b.ExpiryDate)
                 .ToListAsync();
 
-            model.ExpiredBatchCount = expiringBatches.Count(b => b.ExpiryDate <= nowUtc);
+            model.ExpiredBatchCount = expiringBatches.Count(b => HospitalClock.ToHospitalLocal(b.ExpiryDate).Date <= todayLocal);
             model.NearExpiryBatches = expiringBatches
                 .Select(b => new NearExpiryBatchInfo(
                     b.Id,
@@ -227,7 +259,7 @@ namespace HospitalManagementSystem.Controllers
                     b.BatchNumber,
                     b.ExpiryDate,
                     b.QuantityRemaining,
-                    (int)Math.Ceiling((b.ExpiryDate.Date - nowUtc.Date).TotalDays)))
+                    (HospitalClock.ToHospitalLocal(b.ExpiryDate).Date - todayLocal).Days))
                 .ToList();
 
             return model;

@@ -280,7 +280,7 @@
                                     </form>
                                 </div>
                                 <div class="d-flex justify-content-between align-items-center mt-1 text-muted" style="font-size: 0.72rem;">
-                                    <span>Dispensed @med.PrescribedOrDispensedAt.ToLocalTime().ToString("MMM dd")</span>
+                                    <span>Dispensed @med.PrescribedOrDispensedAt.ToHospitalTime().ToString("MMM dd")</span>
                                     <span>@(med.DurationDays.HasValue ? $"{med.DurationDays}d course" : "Ongoing")</span>
                                 </div>
                             </div>
@@ -313,7 +313,7 @@
                                 <div class="timeline-marker"></div>
                                 <div class="pro-card pro-card-compact record-highlight-target" id="record-card-@rec.Id" style="font-size: 0.8125rem;">
                                     <div class="d-flex justify-content-between align-items-center mb-1">
-                                        <span class="fw-bold text-primary font-mono-data">@rec.CreatedAt.ToLocalTime().ToString("MMM dd, yyyy")</span>
+                                        <span class="fw-bold text-primary font-mono-data">@rec.CreatedAt.ToHospitalTime().ToString("MMM dd, yyyy")</span>
                                         <small class="text-muted">@(rec.Doctor != null ? rec.Doctor.ToDoctorTitle() : "Staff")</small>
                                     </div>
                                     <div class="fw-semibold text-strong mb-1">@rec.Diagnosis</div>
@@ -364,7 +364,7 @@
                             <span class="text-muted fw-bold text-uppercase me-2" style="font-size: 0.6875rem;">Queue Reason for Visit:</span>
                             <span class="text-strong fw-semibold">@(string.IsNullOrWhiteSpace(Model.Appointment.ReasonForVisit) ? "Routine Consultation" : Model.Appointment.ReasonForVisit)</span>
                         </div>
-                        <small class="text-muted"><i class="bi bi-clock me-1"></i>Slot: @Model.Appointment.AppointmentDatetime.ToLocalTime().ToString("hh:mm tt")</small>
+                        <small class="text-muted"><i class="bi bi-clock me-1"></i>Slot: @Model.Appointment.AppointmentDatetime.ToHospitalTime().ToString("hh:mm tt")</small>
                     </div>
 
                     <div class="row g-3 mb-3">

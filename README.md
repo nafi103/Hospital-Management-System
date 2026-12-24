@@ -12,14 +12,14 @@ Receptionist, and Patient.**
 |---|---|
 | Framework | ASP.NET Core 10 MVC (.NET 10) |
 | ORM | Entity Framework Core 10 |
-| Database | PostgreSQL (developed against 18; Npgsql.EntityFrameworkCore.PostgreSQL 10.0.2 targets PostgreSQL 12+) |
-| Auth | Cookie authentication, BCrypt password hashing, a global authorization fallback policy |
-| Real-time | SignalR (live queue updates, streamed AI token output) |
-| AI | Gemini / Groq / Anthropic, selectable and priority-ordered per admin configuration |
-| Payments | bKash Payment Gateway (Tokenized Checkout API v1.2.0-beta sandbox, OAuth token caching, online billing) |
-| Operational Clock | HospitalClock (Asia/Dhaka UTC+6 operational timezone, 15-minute appointment slot calculations) |
-| Secrets | ASP.NET Data Protection (encrypted AI provider keys at rest), .NET user-secrets (local dev connection string/API keys) |
-| Testing | xUnit (310 tests across cryptographic chains, graph algorithms, multi-resource scheduling, FEFO inventory, concurrency, and security) |
+| Database | PostgreSQL (EF Core 10 + Npgsql; `btree_gist`, `xmin`, `jsonb`, advisory locks) |
+| Auth | Cookie authentication (non-persistent 30m sliding, `SecurityStamp` revocation), BCrypt, 5-attempt lockout, rate limiting, global fallback policy |
+| Real-time | SignalR (live queue updates, deterioration alerts, auto-rejoin on reconnect, streamed AI token output) |
+| AI | Gemini / Groq / Anthropic (bounded `Channel<T>` background arrival worker, opaque PHI scrubbing, priority-ordered failover) |
+| Payments | bKash Tokenized Checkout API (pre-capture `PaymentIntent` verification, reconciliation flagging, append-only Refund/Reversal ledger) |
+| Operational Clock | `IHospitalClock` / `HospitalClock` (Asia/Dhaka UTC+6, DST-safe conversion, 15-minute slots) |
+| Secrets | PostgreSQL-persisted ASP.NET Data Protection (`DataProtectionKeys`), .NET user-secrets (DB password, `PrescriptionSecurity:SecretKey`, `Bkash:*`) |
+| Testing | xUnit (**362 tests**: unit, real PostgreSQL concurrency/constraint tests on `HospitalDB_Test`, and Production `WebApplicationFactory` HTTP security tests) |
 
 ## Features by role
 
@@ -71,15 +71,21 @@ See [docs/SYSTEM-GUIDE.md](docs/SYSTEM-GUIDE.md) for the all-in-one comprehensiv
 
 ### Configuration and secrets
 
-- The Postgres connection string belongs in user-secrets (step 2 above), not
-  `appsettings.json` — the checked-in value there is a placeholder.
-- AI provider API keys (Gemini/Groq) can likewise be set via user-secrets
-  (`Gemini:ApiKey`, `Groq:ApiKey`) before first run, **or** configured after the fact through the
-  Admin → AI Providers screen, which stores them encrypted in the database via ASP.NET Data
-  Protection. Either path works; nothing needs both.
-- bKash checkout configuration lives in `appsettings.json` (`Bkash` section, preconfigured with
-  sandbox credentials for development/testing) and can optionally be overridden via user-secrets
-  (`Bkash:AppKey`, `Bkash:AppSecret`, `Bkash:Username`, `Bkash:Password`).
+- The Postgres connection string, `PrescriptionSecurity:SecretKey` (≥32 random bytes, Base64),
+  and bKash sandbox credentials all belong in `dotnet user-secrets` — `appsettings.json` holds
+  placeholders only:
+
+  ```bash
+  dotnet user-secrets set "ConnectionStrings:DefaultConnection" "Host=localhost;Port=5432;Database=HospitalDB;Username=postgres;Password=<your-password>"
+  dotnet user-secrets set "PrescriptionSecurity:SecretKey" "<base64-32+-byte-random-key>"
+  dotnet user-secrets set "BKash:BaseUrl" "https://tokenized.sandbox.bka.sh/v1.2.0-beta"
+  dotnet user-secrets set "BKash:AppKey" "<key>"
+  dotnet user-secrets set "BKash:AppSecret" "<secret>"
+  dotnet user-secrets set "BKash:Username" "<username>"
+  dotnet user-secrets set "BKash:Password" "<password>"
+  ```
+- AI provider API keys (Gemini/Groq/Anthropic) are stored encrypted in PostgreSQL via
+  ASP.NET Data Protection keys persisted in the `DataProtectionKeys` table.
 - Without any AI provider configured, every feature still works except live AI generation — the
   seeded demo data includes one pre-generated case summary specifically so the Accept/Edit/Reject
   review workflow can still be demonstrated offline.
@@ -120,17 +126,12 @@ Additionally, pediatric dependent accounts are linked to family accounts:
 
 ## Security & Concurrency Guarantees
 
-- **Cryptographic Hash-Chained Financial Ledger:** Billing updates record unalterable `PaymentTransaction` rows linked via SHA-256 (`PreviousHash` + `RowHash`), creating a tamper-evident blockchain-style ledger. A one-click audit tool on `/Reports` re-evaluates the chain in $O(N)$ time, flagging exact manipulated rows.
-- **Hierarchical ATC Classification Graph:** Models medicines and pharmacological classes in a directed acyclic graph (DAG) structure, enabling $O(\text{depth})$ detection of beta-lactam cross-reactivity (e.g., penicillin allergy catching amoxicillin/ampicillin) and high-risk drug-drug interaction matrix checks with zero AI latency.
-- **Dynamic Acuity-Weighted Queue with Aging:** Combines NEWS2 clinical triage scoring with starvation-prevention waiting age ($\text{PriorityScore} = W_{\text{acuity}} \times \text{NEWS2} + W_{\text{wait}} \times \text{MinutesWaited}$), pushing live queue re-ranking and Estimated Wait Times (EWT) via SignalR.
-- **Longitudinal $\Delta\text{NEWS2}$ Deterioration Radar:** Tracks rate of physiological change across consecutive vitals readings, alerting clinicians if NEWS2 deteriorates by $\ge 2$ points within 12 hours, visualized via an inline SVG sparkline in the Clinical Cockpit.
-- **FEFO Pharmacy Batch Allocation & Expiry Control:** Allocates inventory using First-Expired, First-Out (`MedicineBatches`), automatically drawing from earliest-expiring stock, locking out expired medicines, and alerting the Admin dashboard on batches expiring within 30 days.
-- **HMAC-SHA256 Signed QR Prescriptions:** Digitally signs issued prescriptions and patient instruction sheets using server-secret HMAC signatures, rendering anti-forgery QR codes verifiable anonymously at `/Verify/Prescription`.
-- **Multi-Resource Surgical Scheduling Engine:** `OperationsController` schedules Operating Theatres by simultaneously enforcing three constraints: surgeon availability (outpatient & surgical collision checks), OT room vacancy, and automated post-op ICU/Cabin bed allocation.
-- **PostgreSQL Concurrency Guarantees:** Double-booking prevention via filtered unique indexes (`idx_appointments_doctor_slot_active`) and optimistic concurrency tokens (`xmin`) across `Bills` and `Appointments`.
-- **Strict SignalR Authorization:** `AiStreamHub` restricts connection to doctors, and stream subscription is gated to the initiating clinician. `NotificationHub` restricts connection to authenticated users and automatically scopes broadcasts to isolated user groups.
-- **Clinical Data Protection:** Formulary medicines reference `DeleteBehavior.Restrict` to eliminate cascade deletion of clinical prescription history. Admissions with active billing invoices cannot be deleted, avoiding broken accounting trails.
-- **Expanded AI Context & Invalidation:** Clinical AI summaries aggregate medical records, allergies, vitals, and active prescriptions, using dynamic composite hashes for cache invalidation and atomic state transitions on clinical reviews.
+- **Cryptographic Hash-Chained Financial Ledger:** Billing records append-only `PaymentTransaction` rows (`Payment`, `Refund`, `Reversal` with `ReferenceTransactionId`) linked via canonical JSON SHA-256 (`PreviousHash` + `RowHash`), microsecond-truncated UTC timestamps, and serialized across concurrent bills via `pg_advisory_xact_lock(994201)`. `/Reports` streams ledger verification via `AsAsyncEnumerable()`.
+- **Pre-Capture bKash Payment Verification:** `BkashController` persists `PaymentIntent` before redirecting, checks ownership/IDOR & `Pending` state *before* calling `ExecutePaymentAsync`, validates invoice/currency/intent/amount, flags post-capture conflicts as `PendingReconciliation`, and matches `23505` on `ix_payment_transactions_transaction_id` for idempotency.
+- **Database Integrity & Concurrency:** `DeleteBehavior.Restrict` across clinical & financial FKs, 18 PostgreSQL `CHECK` constraints, `jsonb` payloads, E.164 `varchar(20)` phones, soft-delete filters on `Patient`/`User`, filtered unique indexes (`ix_appointments_doctor_slot_active`, `ix_admissions_patient_active`, `ix_bed_transfers_*`, `ix_bill_items_*`), `btree_gist` non-overlapping appointment exclusion (`ex_appointments_doctor_no_overlap`), and `xmin` row versions on `Appointment`, `Bill`, `MedicineBatch`, and `Prescription`.
+- **FEFO Pharmacy Row Locking:** `IPharmacyDispenseService` locks PostgreSQL batches with `SELECT ... xmin ... FOR UPDATE` inside a transaction (blocking expired stock and preventing concurrent oversells).
+- **Session Revocation, Lockout & Ops Hardening:** PostgreSQL-persisted `DataProtectionKeys`, `User.SecurityStamp` validation in `OnValidatePrincipal`, 5-attempt/15m account lockout, dummy `BCrypt.Verify` timing guard, rate limiting (`auth-login` / `verify-rx`), security headers/CSP, `UseForwardedHeaders`, and `/health`.
+- **Opaque PHI Scrubbing & Background AI Worker:** `PhiScrubber` emits opaque tokens (`[PATIENT]`, `[EMERGENCY_CONTACT]`, `[GUARDIAN]`, `[MRN-REDACTED]`) — never transmitting UHIDs — and arrival summaries run through a bounded `Channel<ArrivalSummaryJob>` + `BackgroundService` (`ArrivalSummaryWorker`).
 
 ## Running tests
 
@@ -138,7 +139,7 @@ Additionally, pediatric dependent accounts are linked to family accounts:
 dotnet test
 ```
 
-**310 automated xUnit tests** cover:
+**362 automated xUnit tests** (including real PostgreSQL concurrency/constraint tests against `HospitalDB_Test` and `WebApplicationFactory<Program>` HTTP security tests in `Production` mode) cover:
 - **Cryptographic Ledger Integrity:** Genesis SHA-256 block calculation, chain hash propagation, valid chain verification, and tamper detection flagging modified historical transactions.
 - **Hierarchical ATC Graph & DDI:** Beta-lactam tree traversal (penicillin allergy catching amoxicillin and ampicillin) and drug-drug interaction matrix checks (Warfarin + Ibuprofen/Naproxen).
 - **Dynamic Acuity Queue & $\Delta\text{NEWS2}$:** Priority score aging formula, starvation prevention, live EWT estimation, and longitudinal $\Delta\text{NEWS2} \ge 2$ deterioration detection within 12 hours.
@@ -163,12 +164,12 @@ See [docs/DEFENSE-NOTES.md](docs/DEFENSE-NOTES.md) for what each suite is actual
 
 ```
 Controllers/    One controller per resource (Patients, Appointments, Bills, Bkash, DoctorDashboard, Operations, Portal, Verify, ...)
-Models/         EF Core entities (20 tables) + ViewModels/ and Dto/ for typed view payloads
-Services/       Business logic (NEWS2, PHI scrubbing, AI spine, DoctorScheduleService, AtcClassificationGraph, AcuityQueueService, PrescriptionSecurityService, BkashPaymentService)
-Hubs/           SignalR hubs (live queue updates, streamed AI output)
+Models/         EF Core entities (23 tables) + ViewModels/ and Dto/ for typed view payloads
+Services/       Business logic (BillingService, PharmacyDispenseService, AdmissionService, OperationSchedulingService, ConsultationService, ClinicalAccessService, LedgerIntegrityService, ArrivalSummaryWorker, PHI scrubbing, AI spine, DoctorScheduleService, AtcClassificationGraph, AcuityQueueService, PrescriptionSecurityService, BkashPaymentService, HospitalClock)
+Hubs/           SignalR hubs (live queue updates, deterioration alerts, streamed AI output)
 Views/          Razor views, one folder per controller
 Migrations/     EF Core migration history
-tests/          xUnit test project (310 tests, excluded from the web project's build via a Compile Remove)
+tests/          xUnit test project (362 tests, excluded from the web project's build via a Compile Remove)
 docs/           ER diagram, architecture diagrams, comprehensive system guide, and defense preparation notes
 ```
 

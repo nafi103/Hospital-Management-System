@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using HospitalManagementSystem.Models;
 
 namespace HospitalManagementSystem.Controllers
@@ -13,10 +14,12 @@ namespace HospitalManagementSystem.Controllers
     public class StaffController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IMemoryCache? _cache;
 
-        public StaffController(ApplicationDbContext context)
+        public StaffController(ApplicationDbContext context, IMemoryCache? cache = null)
         {
             _context = context;
+            _cache = cache;
         }
 
         // GET: Staff
@@ -83,11 +86,17 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
+            if (string.IsNullOrEmpty(user.Password) || user.Password.Length < AuthController.MinPasswordLength)
+            {
+                ModelState.AddModelError("Password", $"Password must be at least {AuthController.MinPasswordLength} characters long.");
+            }
+
             if (ModelState.IsValid)
             {
                 try
                 {
                     user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(user.Password);
+                    user.SecurityStamp = Guid.NewGuid().ToString("N");
                     user.CreatedAt = DateTime.UtcNow;
                     user.UpdatedAt = DateTime.UtcNow;
                     _context.Add(user);
@@ -200,10 +209,19 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
+            if (!string.IsNullOrWhiteSpace(user.Password) && user.Password.Length < AuthController.MinPasswordLength)
+            {
+                ModelState.AddModelError("Password", $"Password must be at least {AuthController.MinPasswordLength} characters long.");
+            }
+
             if (ModelState.IsValid)
             {
                 try
                 {
+                    bool securityChanged = trackedUser.RoleId != user.RoleId
+                                        || trackedUser.AssignedDoctorId != user.AssignedDoctorId
+                                        || !string.IsNullOrWhiteSpace(user.Password);
+
                     // Patch only mutable staff properties; preserve CreatedAt
                     trackedUser.RoleId = user.RoleId;
                     trackedUser.Username = usernameTrimmed;
@@ -216,9 +234,19 @@ namespace HospitalManagementSystem.Controllers
                     {
                         trackedUser.PasswordHash = BCrypt.Net.BCrypt.HashPassword(user.Password);
                     }
+
+                    if (securityChanged)
+                    {
+                        trackedUser.SecurityStamp = Guid.NewGuid().ToString("N");
+                    }
+
                     trackedUser.UpdatedAt = DateTime.UtcNow;
 
                     await _context.SaveChangesAsync();
+                    if (securityChanged)
+                    {
+                        _cache?.Remove($"user-stamp-{trackedUser.Id}");
+                    }
                     TempData["SuccessMessage"] = $"Staff member {trackedUser.FullName} successfully updated!";
                     return RedirectToAction(nameof(Index));
                 }
@@ -330,8 +358,10 @@ namespace HospitalManagementSystem.Controllers
 
                 try
                 {
+                    user.SecurityStamp = Guid.NewGuid().ToString("N");
                     _context.Users.Remove(user);
                     await _context.SaveChangesAsync();
+                    _cache?.Remove($"user-stamp-{user.Id}");
                     TempData["SuccessMessage"] = $"Staff member {user.FullName} was deleted.";
                 }
                 catch (DbUpdateException)

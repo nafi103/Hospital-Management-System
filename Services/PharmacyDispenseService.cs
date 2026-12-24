@@ -90,7 +90,7 @@ namespace HospitalManagementSystem.Services
                     {
                         batches = await _context.MedicineBatches
                             .FromSqlRaw(
-                                "SELECT * FROM \"MedicineBatches\" WHERE \"MedicineId\" = {0} AND \"QuantityRemaining\" > 0 ORDER BY \"ExpiryDate\", \"Id\" FOR UPDATE",
+                                "SELECT \"Id\", \"MedicineId\", \"BatchNumber\", \"ExpiryDate\", \"QuantityRemaining\", \"InitialQuantity\", \"CreatedAt\", \"UpdatedAt\", xmin FROM \"MedicineBatches\" WHERE \"MedicineId\" = {0} AND \"QuantityRemaining\" > 0 ORDER BY \"ExpiryDate\", \"Id\" FOR UPDATE",
                                 item.MedicineId)
                             .ToListAsync(ct);
                     }

@@ -132,12 +132,11 @@ themselves through the ordinary clinical forms, completely independent of the AI
 the sequence diagram in [ARCHITECTURE.md](ARCHITECTURE.md#2-the-ai-spine--end-to-end-sequence).
 
 **Do you send patient data to a third party?**
-`PhiScrubber` pseudonymizes the patient's name and emergency contact name (`Patient-{UHID}`,
-`Contact-{UHID}`) and redacts phone numbers before any text leaves the process for an external
-provider. The substitution map is built and discarded per request — it never persists — and the
-streamed response is rehydrated with the real name before it reaches the doctor's screen, so the
-pseudonym is genuinely never visible to the provider's counterpart. This was verified live during
-testing, not assumed from the code.
+`PhiScrubber` replaces patient, emergency contact, and guardian identifiers with opaque per-request
+tokens (`[PATIENT]`, `[EMERGENCY_CONTACT]`, `[GUARDIAN]`, `[MRN-REDACTED]`) — **never transmitting UHIDs** —
+strips emails/NIDs/flexible phone formats, caps ages at `90+ years`, and converts clinical dates to
+relative offsets before text leaves the process. The substitution map lives only for the request and
+is rehydrated in memory before streaming to the doctor's screen.
 
 **Why NEWS2 Scale 1 only, and why aren't the pediatric patients scored?**
 Scale 2 (for COPD patients) requires a target-SpO2 field `PatientVital` doesn't carry;
@@ -193,22 +192,10 @@ by `AiProviderResolver`, and never returned to any view — the admin UI only ev
 "configured" / "not configured," never the key itself.
 
 **How did you verify the NEWS2 implementation and application logic are actually correct?**
-**310 automated xUnit tests** cover the entire system (executed against EF Core In-Memory for fast CI execution):
-- 65 NEWS2 boundary theories testing all seven physiological parameters and the NHS "single red score" rule, plus extreme input boundary validations.
-- Cryptographic SHA-256 hash-chained ledger verification tests and tamper-detection unit tests.
-- Hierarchical ATC Classification DAG tests verifying $O(1)$ and $O(\text{depth})$ cross-reactivity and high-risk DDI matrix evaluations.
-- HMAC-SHA256 signed QR code generation, URL token signing, and public verification endpoint security tests.
-- Dynamic Acuity-Weighted Queue priority-aging formula tests preventing starvation of low-acuity patients, and $\Delta\text{NEWS2}$ rate-of-deterioration radar tests.
-- FEFO (First-Expired, First-Out) pharmacy batch inventory tests verifying greedy deduction and expired stock lockouts.
-- Multi-resource surgical theatre scheduling tests verifying surgeon collision, OT room conflict, and recovery bed earmarking.
-- PHI scrubbing/rehydration round trips with word-boundary regex protection and stateful lookahead streaming buffer.
-- AI provider ping diagnostics and priority-ordered failover logic.
-- Immutable payment ledger derivations and bill totals recalculation with null navigation guards and ledger summation.
-- Prescription safety net checks: duplicate therapies, drug-class allergy cross-reactivity (Penicillin -> Amoxicillin/Ampicillin), chemical salt disambiguation (Sulfa != Sulfate), active medication windows, stock substitution, and pediatric potent drug dosing.
-- Integration tests with EF Core verifying referential integrity (restricting deletion of active medicines and billed admissions) and concurrent payment collisions.
-- Security access control tests verifying role gating and IDOR isolation across doctors, assistants, cashiers, and patients.
-
-*(Note on Database Engine Testing: EF Core In-Memory validates application-layer pre-checks, entity constraints, domain events, and controllers. Production relational locks, filtered unique indexes, and PostgreSQL `xmin` rowversions are enforced by the PostgreSQL database engine via EF Core migration scripts).*
+**362 automated xUnit tests** cover the entire system across unit tests, **real PostgreSQL concurrency/constraint integration tests** (`HospitalDB_Test`), and **`WebApplicationFactory<Program>` Production HTTP security tests**:
+- Concurrent `Task.WhenAll` races on live PostgreSQL verifying `pg_advisory_xact_lock(994201)` ledger chains, `btree_gist` exclusion (`23P01`), `FOR UPDATE` + `xmin` FEFO batch locking, `CHECK` (`23514`), and `RESTRICT` (`23001`).
+- Production HTTP security tests confirming `/health` + security headers (`nosniff`, `DENY`, `CSP`), anonymous `302` redirect, missing-CSRF `400`, `MockLogin` returning `404` in Production, and `429` rate limiting.
+- All 353 unit/controller/integration tests (NEWS2 boundaries, canonical JSON SHA-256 ledger + refunds/reversals, ATC DAG multi-ingredient DDIs, HMAC-SHA256 prescription verification, dynamic acuity queue + `IsPediatric` gating, bKash pre-capture `PaymentIntent`, billing server-side pricing, opaque PHI scrubbing, SignalR parity, and IDOR isolation).
 
 **How does the tamper-evident cryptographic ledger protect against insider DB fraud?**
 Each `PaymentTransaction` row stores `PreviousHash` and `RowHash = SHA-256(PreviousHash + TransactionId + Amount + Timestamp + ProcessedById)`. The genesis transaction uses a known salt (`"GENESIS_BLOCK"`). The Admin Reports page features a one-click **"Verify Ledger Integrity"** tool that traverses all transactions sequentially in $O(N)$ time. If an unauthorized DBA alters a single payment record directly in PostgreSQL, the hash chain breaks at that exact index, displaying an immediate alert citing the specific corrupted transaction ID.
@@ -226,22 +213,15 @@ Real bugs caught by testing:
 3. `Bill.RecalculateTotals()` risked marking an unpaid bill as `Paid` if loaded without `.Include(b => b.BillItems)` (evaluating subtotal = 0). Fixed with an uninitialized navigation guard, automated ledger summation, and requiring `SubtotalAmount > 0` before transitioning to `Paid`.
 4. Concurrent appointment booking race conditions on brand-new rows — resolved by adding filtered unique index `ix_appointments_doctor_slot_active` (`WHERE "Status" <> 2`) in PostgreSQL to stop concurrent `INSERT` double-bookings.
 5. Allergy false-positives on chemical salts (e.g. `Sulfa` matching `Morphine Sulfate`) and false-negatives on beta-lactam cross-reactivity (e.g. `Penicillin` missing `Amoxicillin`) — caught and resolved via drug class mapping and chemical salt token disambiguation.
+6. **Real PostgreSQL `xmin` omission in `FOR UPDATE` SQL:** `PharmacyDispenseService` initially ran `SELECT * FROM "MedicineBatches" ... FOR UPDATE`, which omits PostgreSQL's system column `xmin` and caused EF Core `IsRowVersion()` to fail on live PostgreSQL (invisible to InMemory tests!). Caught immediately by `PostgresConcurrencyTests` and fixed by explicitly projecting `xmin`.
 
 ## Known limitations
 
 Stated proactively rather than left for the examiner to find:
 
 - **NEWS2 Scale 2 (COPD) is not implemented** — requires a target-SpO2 parameter that `PatientVital` does not track.
-- **No forced password change on a patient's first portal login.** The receptionist-issued
-  temporary password works indefinitely unless changed voluntarily.
-- **No pagination on most directory pages** (Patients, Staff, Bills, Admissions, Beds) —
-  `MedicalRecordsController` is the only one with real `Skip`/`Take` paging. Fine at demo scale;
-  would need addressing before a directory grew into the hundreds of rows.
-- **Pediatric dosing combines a dynamic age evaluation (`IsPediatric`), weight recording (`PatientVitals.WeightKg`), and a strict 5mg threshold for potent/narrow-index pediatric drugs** alongside the 500mg adult-strength heuristic. Full pediatric pharmacological mg/kg/day dosing tables remain a candidate for future pharmacy module expansion.
+- **Pediatric dosing combines `IsPediatric`, `PatientVitals.WeightKg`, decimal/unit dose parsing (`g`, `mg`, `mcg`), and a 5mg potent-drug threshold** alongside the 500mg adult-strength heuristic. Full mg/kg/day clinical dosing tables remain a future pharmacy expansion.
 - **The Bangla instruction sheet is scoped to one prescription, not a full hospital admission.**
-  It explains the medicines on the prescription it was generated from, rather than synthesizing an admission course.
-- **The database password was committed in plaintext in early history.** It has since been moved
-  to user-secrets and `appsettings.json` holds only a placeholder (see README), but the value
-  remains in old commits — rotating the actual PostgreSQL password is the real fix, and is a
-  local/environment concern rather than an application code change.
+- **Pagination is implemented on `MedicalRecords`, `Patients`, `Bills`, and `Prescriptions`**, while smaller reference lists (`Beds`, `Staff`, `OperatingTheatres`) render without paging.
+- **Historical git commits contained an early dev DB password.** Current `appsettings.json` holds placeholders only (`user-secrets` used for local dev), and rotating any reused password remains good operational hygiene.
 
