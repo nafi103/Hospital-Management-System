@@ -9,9 +9,9 @@ namespace HospitalManagementSystem.Models
         [Key]
         public int Id { get; set; }
 
-        public string RoleName { get; set; }
+        public string RoleName { get; set; } = string.Empty;
 
-        public string Permissions { get; set; }
+        public string Permissions { get; set; } = string.Empty;
 
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }

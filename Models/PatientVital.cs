@@ -16,10 +16,10 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int PatientId { get; set; }
-        public Patient Patient { get; set; }
+        public Patient Patient { get; set; } = null!;
 
         public int? AppointmentId { get; set; }
-        public Appointment Appointment { get; set; }
+        public Appointment Appointment { get; set; } = null!;
 
         [Required]
         [Range(40, 260, ErrorMessage = "Systolic BP must be between 40 and 260 mmHg.")]
@@ -58,7 +58,7 @@ namespace HospitalManagementSystem.Models
 
         public int RecordedById { get; set; }
         [ForeignKey("RecordedById")]
-        public User RecordedBy { get; set; }
+        public User RecordedBy { get; set; } = null!;
 
         public DateTime CreatedAt { get; set; }
     }

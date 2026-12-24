@@ -342,9 +342,12 @@
                     </button>
                     <div class="d-flex align-items-center gap-2">
                         <div class="d-none d-md-block text-end" style="line-height: 1.2;">
-                            <div class="fw-semibold text-strong" style="font-size: 0.8125rem;">@User.Identity.Name</div>
+                            <div class="fw-semibold text-strong" style="font-size: 0.8125rem;">@User.Identity?.Name</div>
                             <small class="text-muted font-mono-data" style="font-size: 0.7rem;">@User.Claims.FirstOrDefault(c => c.Type == System.Security.Claims.ClaimTypes.Role)?.Value</small>
                         </div>
+                        <a asp-controller="Auth" asp-action="ChangePassword" class="btn btn-sm btn-outline-secondary px-2 py-1" title="Change Password" aria-label="Change Password">
+                            <i class="bi bi-key"></i>
+                        </a>
                         <form asp-controller="Auth" asp-action="Logout" method="post" class="m-0">
                             <button type="submit" class="btn btn-sm btn-outline-danger px-2 py-1" title="Log Out">
                                 <i class="bi bi-box-arrow-right"></i>

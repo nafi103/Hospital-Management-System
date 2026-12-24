@@ -101,7 +101,7 @@
                 @if (hasAllergies)
                 {
                     <div class="d-flex flex-wrap gap-1">
-                        @foreach (var allergy in Model.Allergies)
+                        @foreach (var allergy in Model.Allergies!)
                         {
                             var isSevere = allergy.Severity == AllergySeverity.LifeThreatening || allergy.Severity == AllergySeverity.Severe;
                             <span class="badge @(isSevere ? "allergy-badge-danger" : "bg-warning bg-opacity-25 text-warning border border-warning") py-1 px-2" title="@allergy.ReactionType">

@@ -13,11 +13,11 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int PatientId { get; set; }
-        public Patient Patient { get; set; }
+        public Patient Patient { get; set; } = null!;
 
         public int AdmittingDoctorId { get; set; }
         [ForeignKey("AdmittingDoctorId")]
-        public User AdmittingDoctor { get; set; }
+        public User AdmittingDoctor { get; set; } = null!;
 
         public DateTime AdmissionDate { get; set; }
         public DateTime? DischargeDate { get; set; }

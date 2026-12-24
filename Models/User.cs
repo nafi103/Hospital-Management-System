@@ -13,18 +13,18 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int RoleId { get; set; }
-        public Role Role { get; set; }
+        public Role Role { get; set; } = null!;
 
-        public string Username { get; set; }
+        public string Username { get; set; } = string.Empty;
 
         // Form-binding only; never persisted. Hashed into PasswordHash before save.
         [NotMapped]
-        public string Password { get; set; }
+        public string Password { get; set; } = string.Empty;
 
         public string PasswordHash { get; set; } = string.Empty;
 
-        public string FullName { get; set; }
-        public string Category { get; set; }
+        public string FullName { get; set; } = string.Empty;
+        public string Category { get; set; } = string.Empty;
 
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }

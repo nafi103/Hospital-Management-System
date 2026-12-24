@@ -281,5 +281,45 @@ namespace HospitalManagementSystem.Tests.Security
             // Assert: Cannot access portal without linked Patient record
             Assert.IsType<ForbidResult>(result);
         }
+
+        [Fact]
+        public async Task Patients_IssueLogin_SetsMustChangePasswordAndSecurityStamp()
+        {
+            // Arrange
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var patient = new Patient
+            {
+                Id = 950,
+                Uhid = "PT-NEW-950",
+                FullName = "New Adult Patient",
+                IsChild = false,
+                Gender = "Male",
+                BloodGroup = "B+",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Patients.Add(patient);
+            await context.SaveChangesAsync();
+
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateReceptionist());
+
+            // Act
+            var result = await controller.IssueLogin(patient.Id);
+
+            // Assert
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal("Details", redirect.ActionName);
+
+            var updatedPatient = await context.Patients.FindAsync(patient.Id);
+            Assert.NotNull(updatedPatient!.UserId);
+
+            var portalUser = await context.Users.FindAsync(updatedPatient.UserId.Value);
+            Assert.NotNull(portalUser);
+            Assert.Equal(patient.Uhid, portalUser!.Username);
+            Assert.True(portalUser.MustChangePassword);
+            Assert.NotNull(portalUser.SecurityStamp);
+            Assert.Equal(32, portalUser.SecurityStamp.Length);
+        }
     }
 }

@@ -14,7 +14,7 @@ namespace HospitalManagementSystem.Models
         [Key]
         public int Id { get; set; }
 
-        public string BedNumber { get; set; }
+        public string BedNumber { get; set; } = string.Empty;
         public BedCategory Category { get; set; }
         public decimal DailyRate { get; set; }
 

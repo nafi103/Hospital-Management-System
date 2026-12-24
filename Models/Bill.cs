@@ -14,17 +14,17 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int PatientId { get; set; }
-        public Patient Patient { get; set; }
+        public Patient Patient { get; set; } = null!;
 
         public int? AdmissionId { get; set; }
-        public Admission Admission { get; set; }
+        public Admission Admission { get; set; } = null!;
 
         public decimal SubtotalAmount { get; set; }
         public decimal DiscountAmount { get; set; }
 
         public int? DiscountApprovedById { get; set; }
         [ForeignKey("DiscountApprovedById")]
-        public User DiscountApprovedBy { get; set; }
+        public User DiscountApprovedBy { get; set; } = null!;
 
         public decimal NetTotal { get; set; }
         public decimal PaidAmount { get; set; }

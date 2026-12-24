@@ -516,6 +516,8 @@ namespace HospitalManagementSystem.Controllers
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(tempPassword),
                 FullName = patient.FullName ?? patient.Uhid,
                 Category = "Patient",
+                MustChangePassword = true,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
                 CreatedAt = now,
                 UpdatedAt = now
             };

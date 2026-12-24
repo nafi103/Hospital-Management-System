@@ -129,6 +129,7 @@ namespace HospitalManagementSystem.Services
                 FullName = fullName,
                 Category = category,
                 AssignedDoctorId = assignedDoctorId,
+                SecurityStamp = Guid.NewGuid().ToString("N"),
                 CreatedAt = now,
                 UpdatedAt = now
             };
@@ -153,6 +154,7 @@ namespace HospitalManagementSystem.Services
             await db.ExecuteSqlRawAsync("DELETE FROM \"PatientVitals\"");
             await db.ExecuteSqlRawAsync("DELETE FROM \"PrescriptionItems\"");
             await db.ExecuteSqlRawAsync("DELETE FROM \"Prescriptions\"");
+            await db.ExecuteSqlRawAsync("DELETE FROM \"PaymentIntents\"");
             await db.ExecuteSqlRawAsync("DELETE FROM \"PaymentTransactions\"");
             await db.ExecuteSqlRawAsync("DELETE FROM \"BillItems\"");
             await db.ExecuteSqlRawAsync("DELETE FROM \"Bills\"");
@@ -267,6 +269,7 @@ namespace HospitalManagementSystem.Services
                         PasswordHash = BCrypt.Net.BCrypt.HashPassword(PatientPortalPassword),
                         FullName = spec.FullName ?? uhid,
                         Category = "Patient",
+                        SecurityStamp = Guid.NewGuid().ToString("N"),
                         CreatedAt = now,
                         UpdatedAt = now
                     };
@@ -1052,41 +1055,57 @@ namespace HospitalManagementSystem.Services
         private async Task SeedOperationsAsync(Dictionary<string, Patient> patients, int drOneId, int drTwoId)
         {
             var now = DateTime.UtcNow;
+            var theatreIds = await _context.OperatingTheatres
+                .ToDictionaryAsync(t => t.Name, t => t.Id);
 
+            int? GetTheatreId(string name) => theatreIds.TryGetValue(name, out var id) ? id : null;
+
+            var op1Start = now.AddDays(1).Date.AddHours(10); // Tomorrow 10:00 UTC
             var op1 = new Operation
             {
                 PatientId = patients["mizan"].Id,
                 SurgeonId = drOneId,
+                OperatingTheatreId = GetTheatreId("OT-1 (General Surgery)"),
                 OtRoom = "OT-1 (General Surgery)",
-                OperationDatetime = now.AddDays(1).Date.AddHours(10), // Tomorrow 10:00 UTC
+                OperationDatetime = op1Start,
+                EndTime = op1Start.AddHours(2),
+                ProcedureFee = 15000.00m,
                 Status = OperationStatus.Scheduled,
                 PreparationChecklist = "NPO (Fasting 8h) Confirmed; Anesthesia Pre-Op Clearance Obtained; Blood Reserved [Recovery Bed: ICU-01 (ICU)]",
                 CreatedAt = now,
                 UpdatedAt = now
             };
 
+            var op2Start = now.AddHours(-2);
             var op2 = new Operation
             {
                 PatientId = patients["fatema"].Id,
                 SurgeonId = drTwoId,
+                OperatingTheatreId = GetTheatreId("OT-2 (Orthopedic & Trauma)"),
                 OtRoom = "OT-2 (Orthopedic & Trauma)",
-                OperationDatetime = now.AddHours(-2),
+                OperationDatetime = op2Start,
+                EndTime = op2Start.AddHours(2),
+                ProcedureFee = 15000.00m,
                 Status = OperationStatus.Recovery,
                 PreparationChecklist = "OR protocol executed; Patient extubated smoothly; Post-op vitals stable [Recovery Bed: CABIN-05 (Cabin)]",
                 CreatedAt = now.AddHours(-3),
                 UpdatedAt = now.AddMinutes(-30)
             };
 
+            var opRahimStart = now.AddYears(-1).AddMonths(-2);
             var opRahim = new Operation
             {
                 PatientId = patients["rahim"].Id,
                 SurgeonId = drOneId,
+                OperatingTheatreId = GetTheatreId("OT-1 (General Surgery)"),
                 OtRoom = "OT-1 (General Surgery)",
-                OperationDatetime = now.AddYears(-1).AddMonths(-2),
+                OperationDatetime = opRahimStart,
+                EndTime = opRahimStart.AddHours(1),
+                ProcedureFee = 15000.00m,
                 Status = OperationStatus.Completed,
                 PreparationChecklist = "Laparoscopic Appendectomy; Uncomplicated acute appendicitis; Uneventful recovery [Discharged stable]",
-                CreatedAt = now.AddYears(-1).AddMonths(-2),
-                UpdatedAt = now.AddYears(-1).AddMonths(-2)
+                CreatedAt = opRahimStart,
+                UpdatedAt = opRahimStart
             };
 
             _context.Operations.AddRange(op1, op2, opRahim);

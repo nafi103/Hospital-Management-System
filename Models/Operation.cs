@@ -12,13 +12,13 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int PatientId { get; set; }
-        public Patient Patient { get; set; }
+        public Patient Patient { get; set; } = null!;
 
         public int SurgeonId { get; set; }
         [ForeignKey("SurgeonId")]
-        public User Surgeon { get; set; }
+        public User Surgeon { get; set; } = null!;
 
-        public string OtRoom { get; set; }
+        public string OtRoom { get; set; } = string.Empty;
         public int? OperatingTheatreId { get; set; }
         [ForeignKey("OperatingTheatreId")]
         public OperatingTheatre? OperatingTheatre { get; set; }
@@ -37,7 +37,7 @@ namespace HospitalManagementSystem.Models
         [ForeignKey("ReservedRecoveryBedId")]
         public Bed? ReservedRecoveryBed { get; set; }
 
-        public string PreparationChecklist { get; set; }
+        public string PreparationChecklist { get; set; } = string.Empty;
         public OperationStatus Status { get; set; }
 
         public DateTime CreatedAt { get; set; }

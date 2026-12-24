@@ -10,10 +10,10 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int AdmissionId { get; set; }
-        public Admission Admission { get; set; }
+        public Admission Admission { get; set; } = null!;
 
         public int BedId { get; set; }
-        public Bed Bed { get; set; }
+        public Bed Bed { get; set; } = null!;
 
         public DateTime StartDate { get; set; }
         public DateTime? EndDate { get; set; }

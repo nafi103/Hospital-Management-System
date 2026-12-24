@@ -12,7 +12,7 @@ namespace HospitalManagementSystem.Models
 
         [Required]
         [StringLength(100)]
-        public string Name { get; set; } // Brand Name
+        public string Name { get; set; } = string.Empty; // Brand Name
 
         [Required]
         [StringLength(100)]

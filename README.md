@@ -19,7 +19,7 @@ Receptionist, and Patient.**
 | Payments | bKash Tokenized Checkout API (pre-capture `PaymentIntent` verification, reconciliation flagging, append-only Refund/Reversal ledger) |
 | Operational Clock | `IHospitalClock` / `HospitalClock` (Asia/Dhaka UTC+6, DST-safe conversion, 15-minute slots) |
 | Secrets | PostgreSQL-persisted ASP.NET Data Protection (`DataProtectionKeys`), .NET user-secrets (DB password, `PrescriptionSecurity:SecretKey`, `Bkash:*`) |
-| Testing | xUnit (**362 tests**: unit, real PostgreSQL concurrency/constraint tests on `HospitalDB_Test`, and Production `WebApplicationFactory` HTTP security tests) |
+| Testing | xUnit (**367 tests**: unit, real PostgreSQL concurrency/constraint tests on `HospitalDB_Test`, and Production `WebApplicationFactory` HTTP security tests) |
 
 ## Features by role
 
@@ -128,9 +128,9 @@ Additionally, pediatric dependent accounts are linked to family accounts:
 
 - **Cryptographic Hash-Chained Financial Ledger:** Billing records append-only `PaymentTransaction` rows (`Payment`, `Refund`, `Reversal` with `ReferenceTransactionId`) linked via canonical JSON SHA-256 (`PreviousHash` + `RowHash`), microsecond-truncated UTC timestamps, and serialized across concurrent bills via `pg_advisory_xact_lock(994201)`. `/Reports` streams ledger verification via `AsAsyncEnumerable()`.
 - **Pre-Capture bKash Payment Verification:** `BkashController` persists `PaymentIntent` before redirecting, checks ownership/IDOR & `Pending` state *before* calling `ExecutePaymentAsync`, validates invoice/currency/intent/amount, flags post-capture conflicts as `PendingReconciliation`, and matches `23505` on `ix_payment_transactions_transaction_id` for idempotency.
-- **Database Integrity & Concurrency:** `DeleteBehavior.Restrict` across clinical & financial FKs, 18 PostgreSQL `CHECK` constraints, `jsonb` payloads, E.164 `varchar(20)` phones, soft-delete filters on `Patient`/`User`, filtered unique indexes (`ix_appointments_doctor_slot_active`, `ix_admissions_patient_active`, `ix_bed_transfers_*`, `ix_bill_items_*`), `btree_gist` non-overlapping appointment exclusion (`ex_appointments_doctor_no_overlap`), and `xmin` row versions on `Appointment`, `Bill`, `MedicineBatch`, and `Prescription`.
+- **Database Integrity & Concurrency:** `DeleteBehavior.Restrict` across clinical & financial FKs, 21 PostgreSQL `CHECK` constraints, `jsonb` payloads, E.164 `varchar(20)` phones, soft-delete filters on `Patient`/`User`, filtered unique indexes (`ix_appointments_doctor_slot_active`, `ix_admissions_patient_active`, `ix_bed_transfers_*`, `ix_bill_items_*`), `btree_gist` non-overlapping appointment exclusion (`ex_appointments_doctor_no_overlap`), and `xmin` row versions on `Appointment`, `Bill`, `MedicineBatch`, and `Prescription`.
 - **FEFO Pharmacy Row Locking:** `IPharmacyDispenseService` locks PostgreSQL batches with `SELECT ... xmin ... FOR UPDATE` inside a transaction (blocking expired stock and preventing concurrent oversells).
-- **Session Revocation, Lockout & Ops Hardening:** PostgreSQL-persisted `DataProtectionKeys`, `User.SecurityStamp` validation in `OnValidatePrincipal`, 5-attempt/15m account lockout, dummy `BCrypt.Verify` timing guard, rate limiting (`auth-login` / `verify-rx`), security headers/CSP, `UseForwardedHeaders`, and `/health`.
+- **Session Revocation, Lockout & Ops Hardening:** PostgreSQL-persisted `DataProtectionKeys`, `User.SecurityStamp` validation in `OnValidatePrincipal`, 5-attempt/15m account lockout, `MustChangePassword` on newly issued patient portal logins (plus a topbar Change Password link), doctor-assistant soft-archive fallback & stamp rotation, dummy `BCrypt.Verify` timing guard, rate limiting (`auth-login` / `verify-rx`), security headers/CSP, `UseForwardedHeaders`, and `/health`.
 - **Opaque PHI Scrubbing & Background AI Worker:** `PhiScrubber` emits opaque tokens (`[PATIENT]`, `[EMERGENCY_CONTACT]`, `[GUARDIAN]`, `[MRN-REDACTED]`) — never transmitting UHIDs — and arrival summaries run through a bounded `Channel<ArrivalSummaryJob>` + `BackgroundService` (`ArrivalSummaryWorker`).
 
 ## Running tests
@@ -139,7 +139,7 @@ Additionally, pediatric dependent accounts are linked to family accounts:
 dotnet test
 ```
 
-**362 automated xUnit tests** (including real PostgreSQL concurrency/constraint tests against `HospitalDB_Test` and `WebApplicationFactory<Program>` HTTP security tests in `Production` mode) cover:
+**367 automated xUnit tests** (including real PostgreSQL concurrency/constraint tests against `HospitalDB_Test` and `WebApplicationFactory<Program>` HTTP security tests in `Production` mode) cover:
 - **Cryptographic Ledger Integrity:** Genesis SHA-256 block calculation, chain hash propagation, valid chain verification, and tamper detection flagging modified historical transactions.
 - **Hierarchical ATC Graph & DDI:** Beta-lactam tree traversal (penicillin allergy catching amoxicillin and ampicillin) and drug-drug interaction matrix checks (Warfarin + Ibuprofen/Naproxen).
 - **Dynamic Acuity Queue & $\Delta\text{NEWS2}$:** Priority score aging formula, starvation prevention, live EWT estimation, and longitudinal $\Delta\text{NEWS2} \ge 2$ deterioration detection within 12 hours.
@@ -169,7 +169,7 @@ Services/       Business logic (BillingService, PharmacyDispenseService, Admissi
 Hubs/           SignalR hubs (live queue updates, deterioration alerts, streamed AI output)
 Views/          Razor views, one folder per controller
 Migrations/     EF Core migration history
-tests/          xUnit test project (362 tests, excluded from the web project's build via a Compile Remove)
+tests/          xUnit test project (367 tests, excluded from the web project's build via a Compile Remove)
 docs/           ER diagram, architecture diagrams, comprehensive system guide, and defense preparation notes
 ```
 
@@ -177,6 +177,6 @@ docs/           ER diagram, architecture diagrams, comprehensive system guide, a
 
 - [docs/SYSTEM-GUIDE.md](docs/SYSTEM-GUIDE.md) — master comprehensive system specification, workflows, and module reference (the single all-in-one document)
 - [docs/FRONTEND.md](docs/FRONTEND.md) — comprehensive frontend architecture, design tokens, SignalR real-time hubs, interactive booking engines, specialized clinical workstations, and print media rules
-- [docs/ER-DIAGRAM.md](docs/ER-DIAGRAM.md) — all 20 database tables (including `MedicineBatches` and activated `Operations`), schema attributes, and relationships
+- [docs/ER-DIAGRAM.md](docs/ER-DIAGRAM.md) — all 23 domain database tables (including `MedicineBatches`, `OperatingTheatres`, `PaymentIntents`, `DataProtectionKeys`, and activated `Operations`), schema attributes, and relationships
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — system layering, cryptographic ledger, graph algorithms, dynamic queues, AI spine sequence, and scheduling concurrency
 - [docs/DEFENSE-NOTES.md](docs/DEFENSE-NOTES.md) — rehearsable demo script, anticipated viva questions with grounded technical answers, and known limitations stated up front

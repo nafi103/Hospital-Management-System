@@ -13,7 +13,7 @@ namespace HospitalManagementSystem.Models
         [Key]
         public int Id { get; set; }
 
-        public string Uhid { get; set; }
+        public string Uhid { get; set; } = string.Empty;
         
         public bool IsChild { get; set; }
 
@@ -27,8 +27,8 @@ namespace HospitalManagementSystem.Models
         public string? ContactInfo { get; set; }
         
         public DateTime DateOfBirth { get; set; }
-        public string Gender { get; set; }
-        public string BloodGroup { get; set; }
+        public string Gender { get; set; } = string.Empty;
+        public string BloodGroup { get; set; } = string.Empty;
         public string? EmergencyContactName { get; set; }
         
         [StringLength(20)]

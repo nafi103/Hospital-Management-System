@@ -18,7 +18,7 @@ namespace HospitalManagementSystem.Models
         public Bill? Bill { get; set; }
 
         public DepartmentType Department { get; set; }
-        public string Description { get; set; }
+        public string Description { get; set; } = string.Empty;
         [Range(0.01, 10000000.00, ErrorMessage = "Billing item amount must be greater than zero.")]
         public decimal Amount { get; set; }
 

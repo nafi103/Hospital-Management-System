@@ -15,7 +15,7 @@
 <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Patient Instructions - @Model.Patient.FullName - AGY Hospital</title>
+    <title>Patient Instructions - @Model.Patient?.FullName - AGY Hospital</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet" />
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
 
@@ -157,16 +157,16 @@
                 </div>
             </div>
             <div class="text-end">
-                <h5 class="fw-bold mb-1">@Model.Doctor.ToDoctorTitle()</h5>
+                <h5 class="fw-bold mb-1">@(Model.Doctor?.ToDoctorTitle() ?? "")</h5>
                 <div class="text-muted small">Patient Instruction Sheet</div>
             </div>
         </header>
 
         <div class="row mb-4 bg-light p-3 rounded mx-0">
             <div class="col-md-6 px-0">
-                <div class="fw-bold fs-5 mb-1">@Model.Patient.FullName</div>
+                <div class="fw-bold fs-5 mb-1">@Model.Patient?.FullName</div>
                 <div class="text-muted small">
-                    UHID: @Model.Patient.Uhid<br />
+                    UHID: @Model.Patient?.Uhid<br />
                     Prescription: RX-@Model.Id.ToString("D6")
                 </div>
             </div>

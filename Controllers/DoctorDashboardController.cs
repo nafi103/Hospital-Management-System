@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.Caching.Memory;
 using System.Collections.Generic;
 using System.Text.Json;
 using HospitalManagementSystem.Models;
@@ -21,17 +22,20 @@ namespace HospitalManagementSystem.Controllers
         private readonly IHubContext<NotificationHub> _hubContext;
         private readonly IConsultationService _consultationService;
         private readonly IAcuityQueueService? _acuityService;
+        private readonly IMemoryCache? _cache;
 
         public DoctorDashboardController(
             ApplicationDbContext context,
             IHubContext<NotificationHub> hubContext,
             IConsultationService consultationService,
-            IAcuityQueueService? acuityService = null)
+            IAcuityQueueService? acuityService = null,
+            IMemoryCache? cache = null)
         {
             _context = context;
             _hubContext = hubContext;
             _consultationService = consultationService;
             _acuityService = acuityService;
+            _cache = cache;
         }
 
         // GET: DoctorDashboard
@@ -460,33 +464,64 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> CreateAssistant(string username, string password, string fullName)
         {
             var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
-            if (int.TryParse(doctorIdClaim, out int docId))
+            if (!int.TryParse(doctorIdClaim, out int docId))
             {
-                if (await _context.Users.AnyAsync(u => u.Username == username))
-                {
-                    TempData["Error"] = "Username is already taken.";
-                    return RedirectToAction(nameof(MyAssistant));
-                }
+                return Forbid();
+            }
 
-                var role = await _context.Roles.FirstOrDefaultAsync(r => r.RoleName == "Assistant");
-                
-                var assistant = new User
-                {
-                    Username = username,
-                    PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
-                    FullName = fullName,
-                    RoleId = role.Id,
-                    AssignedDoctorId = docId,
-                    Category = "Staff",
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
+            var trimmedUsername = username?.Trim() ?? string.Empty;
+            var trimmedFullName = fullName?.Trim() ?? string.Empty;
 
+            if (string.IsNullOrWhiteSpace(trimmedUsername) || string.IsNullOrWhiteSpace(trimmedFullName))
+            {
+                TempData["Error"] = "Full name and username are required.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            if (string.IsNullOrEmpty(password) || password.Length < AuthController.MinPasswordLength)
+            {
+                TempData["Error"] = $"Password must be at least {AuthController.MinPasswordLength} characters long.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            if (await _context.Users.IgnoreQueryFilters().AnyAsync(u => u.Username.ToLower() == trimmedUsername.ToLower()))
+            {
+                TempData["Error"] = "Username is already taken.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            var role = await _context.Roles.FirstOrDefaultAsync(r => r.RoleName == "Assistant");
+            if (role == null)
+            {
+                TempData["Error"] = "Assistant role is not configured in the system.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            var assistant = new User
+            {
+                Username = trimmedUsername,
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword(password),
+                SecurityStamp = Guid.NewGuid().ToString("N"),
+                FullName = trimmedFullName,
+                RoleId = role.Id,
+                AssignedDoctorId = docId,
+                Category = "Staff",
+                CreatedAt = nowUtc,
+                UpdatedAt = nowUtc
+            };
+
+            try
+            {
                 _context.Users.Add(assistant);
                 await _context.SaveChangesAsync();
-                
                 TempData["Success"] = "Assistant created successfully!";
             }
+            catch (DbUpdateException)
+            {
+                TempData["Error"] = "Username is already taken.";
+            }
+
             return RedirectToAction(nameof(MyAssistant));
         }
 
@@ -496,17 +531,59 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> FireAssistant(int id)
         {
             var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
-            if (int.TryParse(doctorIdClaim, out int docId))
+            if (!int.TryParse(doctorIdClaim, out int docId))
             {
-                var assistant = await _context.Users.FindAsync(id);
-                if (assistant != null && assistant.AssignedDoctorId == docId)
-                {
-                    _context.Users.Remove(assistant);
-                    await _context.SaveChangesAsync();
-                    TempData["Success"] = "Assistant account deleted (fired) successfully!";
-                }
+                return Forbid();
             }
+
+            var assistant = await _context.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == id && u.AssignedDoctorId == docId && u.Role.RoleName == "Assistant");
+
+            if (assistant == null)
+            {
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            var hasClinicalHistory =
+                await _context.PatientVitals.AnyAsync(v => v.RecordedById == assistant.Id) ||
+                await _context.PatientAllergies.AnyAsync(a => a.RecordedById == assistant.Id);
+
+            if (hasClinicalHistory)
+            {
+                await SoftArchiveAssistantAsync(assistant);
+                TempData["Success"] = "Assistant deactivated and archived (clinical records preserved).";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            try
+            {
+                assistant.SecurityStamp = Guid.NewGuid().ToString("N");
+                _context.Users.Remove(assistant);
+                await _context.SaveChangesAsync();
+                _cache?.Remove($"user-stamp-{assistant.Id}");
+                TempData["Success"] = "Assistant account deleted (fired) successfully!";
+            }
+            catch (DbUpdateException)
+            {
+                // Race-safe fallback: if another record linked to this assistant concurrently, archive instead of 500
+                _context.Entry(assistant).State = EntityState.Unchanged;
+                await SoftArchiveAssistantAsync(assistant);
+                TempData["Success"] = "Assistant deactivated and archived (linked records preserved).";
+            }
+
             return RedirectToAction(nameof(MyAssistant));
+        }
+
+        private async Task SoftArchiveAssistantAsync(User assistant)
+        {
+            var nowUtc = DateTime.UtcNow;
+            assistant.IsArchived = true;
+            assistant.ArchivedAt = nowUtc;
+            assistant.SecurityStamp = Guid.NewGuid().ToString("N");
+            assistant.UpdatedAt = nowUtc;
+            await _context.SaveChangesAsync();
+            _cache?.Remove($"user-stamp-{assistant.Id}");
         }
 
         // POST: DoctorDashboard/UpdateAssistant/5
@@ -515,30 +592,70 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> UpdateAssistant(int id, string fullName, string username, string password)
         {
             var doctorIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
-            if (int.TryParse(doctorIdClaim, out int docId))
+            if (!int.TryParse(doctorIdClaim, out int docId))
             {
-                var assistant = await _context.Users.FindAsync(id);
-                if (assistant != null && assistant.AssignedDoctorId == docId)
-                {
-                    if (await _context.Users.AnyAsync(u => u.Username == username && u.Id != id))
-                    {
-                        TempData["Error"] = "Username is already taken by another user.";
-                        return RedirectToAction(nameof(MyAssistant));
-                    }
-
-                    assistant.FullName = fullName;
-                    assistant.Username = username;
-                    if (!string.IsNullOrEmpty(password))
-                    {
-                        assistant.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
-                    }
-                    assistant.UpdatedAt = DateTime.UtcNow;
-
-                    _context.Users.Update(assistant);
-                    await _context.SaveChangesAsync();
-                    TempData["Success"] = "Assistant credentials updated successfully!";
-                }
+                return Forbid();
             }
+
+            var assistant = await _context.Users
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == id && u.AssignedDoctorId == docId && u.Role.RoleName == "Assistant");
+
+            if (assistant == null)
+            {
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            var trimmedUsername = username?.Trim() ?? string.Empty;
+            var trimmedFullName = fullName?.Trim() ?? string.Empty;
+
+            if (string.IsNullOrWhiteSpace(trimmedUsername) || string.IsNullOrWhiteSpace(trimmedFullName))
+            {
+                TempData["Error"] = "Full name and username are required.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            if (!string.IsNullOrEmpty(password) && password.Length < AuthController.MinPasswordLength)
+            {
+                TempData["Error"] = $"Password must be at least {AuthController.MinPasswordLength} characters long.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            if (await _context.Users.IgnoreQueryFilters().AnyAsync(u => u.Username.ToLower() == trimmedUsername.ToLower() && u.Id != id))
+            {
+                TempData["Error"] = "Username is already taken by another user.";
+                return RedirectToAction(nameof(MyAssistant));
+            }
+
+            var securityChanged = !string.IsNullOrEmpty(password)
+                               || !string.Equals(assistant.Username, trimmedUsername, StringComparison.Ordinal);
+
+            assistant.FullName = trimmedFullName;
+            assistant.Username = trimmedUsername;
+            if (!string.IsNullOrEmpty(password))
+            {
+                assistant.PasswordHash = BCrypt.Net.BCrypt.HashPassword(password);
+            }
+            if (securityChanged)
+            {
+                assistant.SecurityStamp = Guid.NewGuid().ToString("N");
+            }
+            assistant.UpdatedAt = DateTime.UtcNow;
+
+            try
+            {
+                await _context.SaveChangesAsync();
+                if (securityChanged)
+                {
+                    _cache?.Remove($"user-stamp-{assistant.Id}");
+                }
+                TempData["Success"] = "Assistant credentials updated successfully!";
+            }
+            catch (DbUpdateException)
+            {
+                TempData["Error"] = "Username is already taken by another user.";
+            }
+
             return RedirectToAction(nameof(MyAssistant));
         }
     }

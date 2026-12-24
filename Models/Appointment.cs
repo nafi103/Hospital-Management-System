@@ -14,15 +14,15 @@ namespace HospitalManagementSystem.Models
         public int Id { get; set; }
 
         public int PatientId { get; set; }
-        public Patient Patient { get; set; }
+        public Patient Patient { get; set; } = null!;
 
         public int DoctorId { get; set; }
         [ForeignKey("DoctorId")]
-        public User Doctor { get; set; }
+        public User Doctor { get; set; } = null!;
 
         public DateTime AppointmentDatetime { get; set; }
         public DateTime EndTime { get; set; }
-        public string ReasonForVisit { get; set; }
+        public string ReasonForVisit { get; set; } = string.Empty;
         public AppointmentStatus Status { get; set; }
 
         public DateTime CreatedAt { get; set; }
