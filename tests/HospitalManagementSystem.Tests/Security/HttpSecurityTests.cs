@@ -153,5 +153,21 @@ namespace HospitalManagementSystem.Tests.Security
 
             Assert.True(sawTooManyRequests, "Expected HTTP 429 Too Many Requests after exceeding auth-login rate limit.");
         }
+
+        [Fact]
+        public async Task StaticAssets_AnonymousRequest_Returns200NotLoginRedirect()
+        {
+            using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                AllowAutoRedirect = false,
+                BaseAddress = new Uri("https://localhost")
+            });
+
+            var cssResp = await client.GetAsync("/css/site.css");
+            var jsResp = await client.GetAsync("/js/notifications.js");
+
+            Assert.Equal(HttpStatusCode.OK, cssResp.StatusCode);
+            Assert.Equal(HttpStatusCode.OK, jsResp.StatusCode);
+        }
     }
 }
