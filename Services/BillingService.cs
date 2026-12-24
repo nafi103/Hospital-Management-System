@@ -215,7 +215,7 @@ namespace HospitalManagementSystem.Services
 
             foreach (var pres in unbilledPrescriptions)
             {
-                var presTotal = Math.Round(pres.PrescriptionItems.Sum(pi => pi.Quantity * pi.UnitPrice), 2);
+                var presTotal = Math.Round(pres.PrescriptionItems.Sum(pi => pi.EffectiveDispensedQuantity * pi.UnitPrice), 2);
                 if (presTotal <= 0) continue;
 
                 bill.BillItems.Add(new BillItem
@@ -333,7 +333,7 @@ namespace HospitalManagementSystem.Services
                         }
 
                         // Authoritative server-side price from dispensed PrescriptionItems
-                        var authoritativeTotal = Math.Round(pres.PrescriptionItems.Sum(pi => pi.Quantity * pi.UnitPrice), 2);
+                        var authoritativeTotal = Math.Round(pres.PrescriptionItems.Sum(pi => pi.EffectiveDispensedQuantity * pi.UnitPrice), 2);
                         if (authoritativeTotal <= 0)
                         {
                             return BillingResult<Bill>.Fail($"Prescription #{presId} has no billable items.");

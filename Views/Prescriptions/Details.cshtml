@@ -4,6 +4,8 @@
 @{
     ViewData["Title"] = "Prescription Details";
     var isPending = Model.Status == PrescriptionStatus.PendingPharmacy;
+    var hasActiveAdmission = ViewBag.HasActiveAdmission is bool admitted && admitted;
+    var linkedBill = ViewBag.LinkedBill as Bill;
 }
 
 <div class="mb-4 border-bottom pb-3">
@@ -124,6 +126,52 @@
                         <div class="text-muted small mt-1">@Model.DispensedAt.Value.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</div>
                     }
                 </div>
+
+                <div class="mb-4">
+                    <label class="text-muted small mb-1">Payment &amp; Billing Status</label>
+                    <div>
+                        @if (linkedBill != null)
+                        {
+                            var netPaid = Math.Max(0m, linkedBill.PaymentTransactions.Sum(t => t.SignedAmount));
+                            var paidFull = linkedBill.Status == BillStatus.Paid || (linkedBill.NetTotal > 0m && netPaid >= linkedBill.NetTotal);
+                            var lastMethod = linkedBill.PaymentTransactions
+                                .Where(t => t.TransactionType == PaymentTransactionType.Payment)
+                                .OrderByDescending(t => t.TransactionDate)
+                                .Select(t => t.PaymentMethod)
+                                .FirstOrDefault();
+
+                            if (paidFull)
+                            {
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">
+                                    <i class="bi bi-check-circle me-1"></i> Paid @(string.IsNullOrEmpty(lastMethod) ? "" : $"({lastMethod})")
+                                </span>
+                            }
+                            else if (netPaid > 0m)
+                            {
+                                <span class="badge bg-info bg-opacity-10 text-info border border-info-subtle">
+                                    Partially Paid (৳@netPaid.ToString("N2") / ৳@linkedBill.NetTotal.ToString("N2"))
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle">Unpaid</span>
+                            }
+                            <div class="small text-muted font-mono-data mt-1">Invoice: Bill #@linkedBill.Id</div>
+                        }
+                        else if (Model.IsBilled)
+                        {
+                            <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">
+                                <i class="bi bi-receipt me-1"></i> Billed
+                            </span>
+                        }
+                        else
+                        {
+                            <span class="badge bg-warning bg-opacity-10 text-warning border border-warning-subtle">
+                                <i class="bi bi-hospital me-1"></i> Unbilled (Inpatient Admission Bill)
+                            </span>
+                        }
+                    </div>
+                </div>
             }
 
             @if (!string.IsNullOrWhiteSpace(Model.ChiefComplaints))
@@ -154,69 +202,323 @@
 
     <div class="col-md-8">
         <div class="pro-card h-100">
-            <h5 class="card-title text-primary mb-4 border-bottom pb-2">Medicines</h5>
-            
-            <div class="table-responsive">
-                <table class="table table-hover align-middle border">
-                    <thead class="table-light">
-                        <tr>
-                            <th>Medicine</th>
-                            <th class="text-center">Quantity</th>
-                            <th class="text-end">Unit Price</th>
-                            <th class="text-end">Total Price</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        @{ decimal grandTotal = 0; }
-                        @foreach (var item in Model.PrescriptionItems)
-                        {
-                            var total = item.Quantity * item.UnitPrice;
-                            grandTotal += total;
-                            
-                            <tr>
-                                <td class="fw-medium">
-                                    <div class="mb-1"><i class="bi bi-capsule text-primary me-2"></i>@item.Medicine?.Name</div>
-                                    <div class="small text-secondary mb-1">
-                                        <span class="me-3"><i class="bi bi-prescription2"></i> <strong>Dose:</strong> @item.DoseDisplay</span>
-                                        <span class="me-3"><i class="bi bi-clock"></i> <strong>Duration:</strong> @(item.DurationDays.HasValue ? $"{item.DurationDays} days" : "-")</span>
-                                        <span><i class="bi bi-signpost"></i> <strong>Route:</strong> @item.Route</span>
-                                    </div>
-                                    @if (!string.IsNullOrEmpty(item.Instructions))
-                                    {
-                                        <div class="small text-muted mb-1"><i class="bi bi-info-circle"></i> @item.Instructions</div>
-                                    }
-                                    @if(isPending)
-                                    {
-                                        <div class="small text-muted mt-1"><i class="bi bi-box-seam"></i> Current Stock: @item.Medicine?.StockQuantity</div>
-                                    }
-                                </td>
-                                <td class="text-center">
-                                    <span class="badge bg-secondary">@item.Quantity</span>
-                                </td>
-                                <td class="text-end text-muted">৳@item.UnitPrice.ToString("0.00")</td>
-                                <td class="text-end fw-medium">৳@total.ToString("0.00")</td>
-                            </tr>
-                        }
-                    </tbody>
-                    <tfoot class="table-light">
-                        <tr>
-                            <td colspan="3" class="text-end fw-bold">Grand Total:</td>
-                            <td class="text-end fw-bold text-primary">৳@grandTotal.ToString("0.00")</td>
-                        </tr>
-                    </tfoot>
-                </table>
+            @{
+                var canPharmacistDispense = isPending && User.IsInRole("Pharmacist");
+                var isDispensed = Model.Status == PrescriptionStatus.Dispensed;
+                var itemsList = Model.PrescriptionItems.ToList();
+                var fullPrescribedTotal = itemsList.Sum(i => i.Quantity * i.UnitPrice);
+                var dispensedTotal = itemsList.Sum(i => i.EffectiveDispensedQuantity * i.UnitPrice);
+                var wasPartiallyDispensed = isDispensed && itemsList.Any(i => i.DispensedQuantity.HasValue && i.DispensedQuantity.Value < i.Quantity);
+                var maxDurationDays = itemsList.Where(i => i.DurationDays.HasValue && i.DurationDays.Value > 0).Select(i => i.DurationDays!.Value).DefaultIfEmpty(0).Max();
+            }
+            <div class="d-flex flex-wrap justify-content-between align-items-center mb-3 border-bottom pb-2 gap-2">
+                <h5 class="card-title text-primary mb-0">Medicines</h5>
+                @if (wasPartiallyDispensed)
+                {
+                    <span class="badge bg-info bg-opacity-10 text-info border border-info-subtle">
+                        <i class="bi bi-pie-chart me-1"></i> Partially Dispensed
+                    </span>
+                }
             </div>
 
-            @if (isPending && User.IsInRole("Pharmacist"))
+            @if (canPharmacistDispense)
             {
-                <div class="mt-4 pt-3 border-top text-end">
-                    <p class="text-muted small mb-3">Clicking Dispense will permanently deduct the quantities from the inventory stock.</p>
-                    <form asp-action="Dispense" method="post" class="d-inline" id="dispenseForm">
-                        <input type="hidden" name="id" value="@Model.Id" />
-                        <button type="button" class="btn btn-success px-4" onclick="confirmDispense()">
-                            <i class="bi bi-box-arrow-right me-1"></i> Dispense Medicines
+                <form asp-action="Dispense" method="post" id="dispenseForm">
+                    <input type="hidden" name="id" value="@Model.Id" />
+
+                    <!-- Flexible Dispense-by-Days Quick Bar -->
+                    <div class="p-3 mb-3 rounded border bg-light-subtle">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="small fw-semibold text-body">
+                                <i class="bi bi-calendar-range text-primary me-1"></i>
+                                Dispense Duration <span class="text-muted fw-normal">(default is full prescription — adjust days or uncheck medicines the patient already has)</span>
+                            </div>
+                            <span class="small text-muted" id="dispenseModeBadge">Full Prescription</span>
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-1">
+                            <button type="button" class="btn btn-sm btn-primary preset-days-btn active" data-days="full">Full</button>
+                            @foreach (var d in new[] { 1, 2, 3, 5, 7, 10, 15 })
+                            {
+                                if (maxDurationDays == 0 || d < maxDurationDays)
+                                {
+                                    <button type="button" class="btn btn-sm btn-outline-secondary preset-days-btn" data-days="@d">@d @(d == 1 ? "Day" : "Days")</button>
+                                }
+                            }
+                            <div class="input-group input-group-sm ms-sm-2" style="width: 155px;">
+                                <input type="number" id="customDaysInput" class="form-control" min="1" max="365" placeholder="Days..." aria-label="Custom days">
+                                <button type="button" id="applyCustomDaysBtn" class="btn btn-outline-primary">Apply</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="table-responsive">
+                        <table class="table table-hover align-middle border mb-0">
+                            <thead class="table-light">
+                                <tr>
+                                    <th class="text-center" style="width: 42px;">
+                                        <input type="checkbox" class="form-check-input" id="selectAllMeds" checked title="Select / deselect all medicines" aria-label="Select all medicines">
+                                    </th>
+                                    <th>Medicine</th>
+                                    <th class="text-center" style="width: 165px;">Dispense Qty</th>
+                                    <th class="text-end">Unit Price</th>
+                                    <th class="text-end">Line Total</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @for (int idx = 0; idx < itemsList.Count; idx++)
+                                {
+                                    var item = itemsList[idx];
+                                    var lineTotal = item.Quantity * item.UnitPrice;
+                                    var dailyDose = item.DailyDoseTotal;
+                                    var outOfStock = (item.Medicine?.StockQuantity ?? 0) == 0;
+
+                                    <tr class="dispense-row"
+                                        data-idx="@idx"
+                                        data-prescribed="@item.Quantity"
+                                        data-daily-dose="@dailyDose.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture)"
+                                        data-duration="@(item.DurationDays ?? 0)"
+                                        data-price="@item.UnitPrice.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)"
+                                        data-stock="@(item.Medicine?.StockQuantity ?? 0)"
+                                        data-name="@(item.Medicine?.Name ?? $"Medicine #{item.MedicineId}")">
+                                        <td class="text-center">
+                                            <input type="hidden" name="items[@idx].PrescriptionItemId" value="@item.Id" />
+                                            <input type="checkbox"
+                                                   class="form-check-input med-select-cb"
+                                                   name="items[@idx].Selected"
+                                                   value="true"
+                                                   checked
+                                                   aria-label="Include @(item.Medicine?.Name)" />
+                                            <input type="hidden" name="items[@idx].Selected" value="false" />
+                                        </td>
+                                        <td class="fw-medium">
+                                            <div class="mb-1">
+                                                <i class="bi bi-capsule text-primary me-2"></i>@item.Medicine?.Name
+                                                <span class="badge bg-secondary-subtle text-secondary ms-1 d-none skipped-badge">Skipped</span>
+                                            </div>
+                                            <div class="small text-secondary mb-1">
+                                                <span class="me-3"><i class="bi bi-prescription2"></i> <strong>Dose:</strong> @item.DoseDisplay</span>
+                                                <span class="me-3"><i class="bi bi-clock"></i> <strong>Duration:</strong> @(item.DurationDays.HasValue ? $"{item.DurationDays} days" : "-")</span>
+                                                <span><i class="bi bi-signpost"></i> <strong>Route:</strong> @item.Route</span>
+                                            </div>
+                                            @if (!string.IsNullOrEmpty(item.Instructions))
+                                            {
+                                                <div class="small text-muted mb-1"><i class="bi bi-info-circle"></i> @item.Instructions</div>
+                                            }
+                                            <div class="small mt-1 @(outOfStock ? "text-danger fw-medium" : "text-muted")">
+                                                <i class="bi bi-box-seam"></i> Current Stock: @(item.Medicine?.StockQuantity ?? 0)
+                                                @if (outOfStock)
+                                                {
+                                                    <span class="ms-1">— Out of stock (uncheck to skip)</span>
+                                                }
+                                                <span class="ms-2 text-danger fw-medium d-none stock-warning-badge"></span>
+                                            </div>
+                                        </td>
+                                        <td class="text-center">
+                                            <div class="input-group input-group-sm justify-content-center mx-auto" style="max-width: 140px;">
+                                                <input type="number"
+                                                       class="form-control text-center fw-semibold med-qty-input"
+                                                       name="items[@idx].Quantity"
+                                                       value="@item.Quantity"
+                                                       min="0"
+                                                       max="@item.Quantity"
+                                                       aria-label="Quantity to dispense for @(item.Medicine?.Name)" />
+                                                <span class="input-group-text text-muted">/ @item.Quantity</span>
+                                            </div>
+                                            <div class="small text-muted mt-1 med-days-hint">
+                                                @if (item.DurationDays.HasValue)
+                                                {
+                                                    <span>@item.DurationDays @(item.DurationDays == 1 ? "day" : "days")</span>
+                                                }
+                                                else if (dailyDose > 0)
+                                                {
+                                                    var approxDays = Math.Round(item.Quantity / dailyDose, 1);
+                                                    <span>~@approxDays days</span>
+                                                }
+                                            </div>
+                                        </td>
+                                        <td class="text-end text-muted">৳@item.UnitPrice.ToString("0.00")</td>
+                                        <td class="text-end fw-medium med-line-total">৳@lineTotal.ToString("0.00")</td>
+                                    </tr>
+                                }
+                            </tbody>
+                            <tfoot class="table-light">
+                                <tr>
+                                    <td colspan="4" class="text-end">
+                                        <div class="fw-bold">Payable Total (<span id="selectedItemsSummary">@itemsList.Count/@itemsList.Count</span> medicines):</div>
+                                        <div class="small text-muted d-none" id="fullTotalComparison">
+                                            Full prescribed: <span class="text-decoration-line-through">৳@fullPrescribedTotal.ToString("0.00")</span>
+                                        </div>
+                                    </td>
+                                    <td class="text-end align-middle">
+                                        <div class="fw-bold text-primary fs-5" id="payableGrandTotal">৳@fullPrescribedTotal.ToString("0.00")</div>
+                                    </td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                    </div>
+
+                    <!-- Pharmacy Counter Payment / Billing Mode -->
+                    <div class="mt-4 p-3 rounded border bg-light-subtle">
+                        <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+                            <div class="small fw-semibold text-body">
+                                <i class="bi bi-cash-coin text-success me-1"></i>
+                                Counter Settlement &amp; Billing
+                            </div>
+                            @if (hasActiveAdmission)
+                            {
+                                <span class="badge bg-info bg-opacity-10 text-info border border-info-subtle">
+                                    <i class="bi bi-hospital me-1"></i> Admitted Inpatient
+                                </span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">
+                                    <i class="bi bi-person-walking me-1"></i> Outpatient Counter Sale
+                                </span>
+                            }
+                        </div>
+
+                        @if (hasActiveAdmission)
+                        {
+                            <div class="d-flex flex-wrap gap-3 mb-3">
+                                <div class="form-check">
+                                    <input class="form-check-input billing-mode-radio" type="radio" name="billingMode" id="modeChargeAdmission" value="ChargeAdmission" checked>
+                                    <label class="form-check-label fw-medium" for="modeChargeAdmission">
+                                        Charge to Admission Bill <span class="text-muted small">(settled at discharge)</span>
+                                    </label>
+                                </div>
+                                <div class="form-check">
+                                    <input class="form-check-input billing-mode-radio" type="radio" name="billingMode" id="modeCounterPayment" value="CounterPayment">
+                                    <label class="form-check-label fw-medium" for="modeCounterPayment">
+                                        Collect Payment at Counter Now
+                                    </label>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <input type="hidden" name="billingMode" id="hiddenBillingMode" value="CounterPayment" />
+                            <div class="small text-muted mb-2">
+                                Outpatient medicines are settled right at the pharmacy counter (automatically generates a Paid invoice &amp; cryptographic ledger receipt).
+                            </div>
+                        }
+
+                        <div id="counterPaymentFields" class="row g-2 align-items-end @(hasActiveAdmission ? "d-none" : "")">
+                            <div class="col-sm-5">
+                                <label for="paymentMethodSelect" class="form-label small fw-medium mb-1">Payment Method</label>
+                                <select name="paymentMethod" id="paymentMethodSelect" class="form-select form-select-sm">
+                                    <option value="Cash" selected>Cash</option>
+                                    <option value="Card">Card (POS)</option>
+                                    <option value="bKash">bKash</option>
+                                </select>
+                            </div>
+                            <div class="col-sm-7">
+                                <label for="paymentReferenceInput" class="form-label small fw-medium mb-1">Reference / Trx ID <span class="text-muted">(optional)</span></label>
+                                <input type="text" name="paymentReference" id="paymentReferenceInput" class="form-control form-control-sm" maxlength="100" placeholder="Auto-generated if left blank" />
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="mt-3 pt-3 border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+                        <p class="text-muted small mb-0">
+                            <i class="bi bi-info-circle me-1"></i>
+                            Dispensing deducts only the selected quantities from inventory. Original prescribed quantities remain intact for QR verification.
+                        </p>
+                        <button type="button" class="btn btn-success px-4" id="dispenseSubmitBtn" onclick="confirmDispense()">
+                            <i class="bi bi-box-arrow-right me-1"></i>
+                            <span id="dispenseSubmitLabel">@(hasActiveAdmission ? "Dispense to Ward" : "Collect Payment & Dispense")</span>
                         </button>
-                    </form>
+                    </div>
+                </form>
+            }
+            else
+            {
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle border">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Medicine</th>
+                                @if (isDispensed)
+                                {
+                                    <th class="text-center">Prescribed</th>
+                                    <th class="text-center">Dispensed</th>
+                                }
+                                else
+                                {
+                                    <th class="text-center">Quantity</th>
+                                }
+                                <th class="text-end">Unit Price</th>
+                                <th class="text-end">Total Price</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach (var item in itemsList)
+                            {
+                                var billedQty = isDispensed ? item.EffectiveDispensedQuantity : item.Quantity;
+                                var total = billedQty * item.UnitPrice;
+                                var isSkipped = isDispensed && item.DispensedQuantity == 0;
+                                var isPartialItem = isDispensed && item.DispensedQuantity.HasValue && item.DispensedQuantity.Value > 0 && item.DispensedQuantity.Value < item.Quantity;
+
+                                <tr class="@(isSkipped ? "table-secondary text-muted" : "")">
+                                    <td class="fw-medium">
+                                        <div class="mb-1">
+                                            <i class="bi bi-capsule text-primary me-2"></i>@item.Medicine?.Name
+                                            @if (isSkipped)
+                                            {
+                                                <span class="badge bg-secondary ms-1">Skipped</span>
+                                            }
+                                            else if (isPartialItem)
+                                            {
+                                                <span class="badge bg-info bg-opacity-10 text-info border border-info-subtle ms-1">Partial</span>
+                                            }
+                                        </div>
+                                        <div class="small text-secondary mb-1">
+                                            <span class="me-3"><i class="bi bi-prescription2"></i> <strong>Dose:</strong> @item.DoseDisplay</span>
+                                            <span class="me-3"><i class="bi bi-clock"></i> <strong>Duration:</strong> @(item.DurationDays.HasValue ? $"{item.DurationDays} days" : "-")</span>
+                                            <span><i class="bi bi-signpost"></i> <strong>Route:</strong> @item.Route</span>
+                                        </div>
+                                        @if (!string.IsNullOrEmpty(item.Instructions))
+                                        {
+                                            <div class="small text-muted mb-1"><i class="bi bi-info-circle"></i> @item.Instructions</div>
+                                        }
+                                        @if (isPending)
+                                        {
+                                            <div class="small text-muted mt-1"><i class="bi bi-box-seam"></i> Current Stock: @item.Medicine?.StockQuantity</div>
+                                        }
+                                    </td>
+                                    @if (isDispensed)
+                                    {
+                                        <td class="text-center">
+                                            <span class="badge bg-light text-dark border">@item.Quantity</span>
+                                        </td>
+                                        <td class="text-center">
+                                            <span class="badge @(isSkipped ? "bg-secondary" : (isPartialItem ? "bg-info text-dark" : "bg-success"))">@billedQty</span>
+                                        </td>
+                                    }
+                                    else
+                                    {
+                                        <td class="text-center">
+                                            <span class="badge bg-secondary">@item.Quantity</span>
+                                        </td>
+                                    }
+                                    <td class="text-end text-muted">৳@item.UnitPrice.ToString("0.00")</td>
+                                    <td class="text-end fw-medium">৳@total.ToString("0.00")</td>
+                                </tr>
+                            }
+                        </tbody>
+                        <tfoot class="table-light">
+                            <tr>
+                                <td colspan="@(isDispensed ? 4 : 3)" class="text-end">
+                                    <div class="fw-bold">@(isDispensed ? "Dispensed Total:" : "Grand Total:")</div>
+                                    @if (wasPartiallyDispensed)
+                                    {
+                                        <div class="small text-muted">Full prescribed: <span class="text-decoration-line-through">৳@fullPrescribedTotal.ToString("0.00")</span></div>
+                                    }
+                                </td>
+                                <td class="text-end fw-bold text-primary align-middle">৳@((isDispensed ? dispensedTotal : fullPrescribedTotal).ToString("0.00"))</td>
+                            </tr>
+                        </tfoot>
+                    </table>
                 </div>
             }
 
@@ -302,15 +604,286 @@
 @section Scripts {
     <script src="~/js/patient-instructions-stream.js" asp-append-version="true"></script>
     <script>
+        function getDispenseSummary() {
+            const rows = document.querySelectorAll('.dispense-row');
+            let selectedMeds = 0;
+            let totalMeds = rows.length;
+            let selectedUnits = 0;
+            let prescribedUnits = 0;
+            let payableTotal = 0;
+            let fullTotal = 0;
+            let hasStockIssue = false;
+
+            rows.forEach(row => {
+                const cb = row.querySelector('.med-select-cb');
+                const qtyInput = row.querySelector('.med-qty-input');
+                const lineTotalEl = row.querySelector('.med-line-total');
+                const daysHintEl = row.querySelector('.med-days-hint');
+                const skippedBadge = row.querySelector('.skipped-badge');
+                const stockWarn = row.querySelector('.stock-warning-badge');
+
+                const prescribed = parseInt(row.dataset.prescribed || '0', 10);
+                const dailyDose = parseFloat(row.dataset.dailyDose || '0');
+                const price = parseFloat(row.dataset.price || '0');
+                const stock = parseInt(row.dataset.stock || '0', 10);
+
+                prescribedUnits += prescribed;
+                fullTotal += prescribed * price;
+
+                let qty = parseInt(qtyInput.value || '0', 10);
+                if (Number.isNaN(qty) || qty < 0) qty = 0;
+                if (qty > prescribed) qty = prescribed;
+
+                const isSelected = cb.checked && qty > 0;
+                if (isSelected) {
+                    selectedMeds++;
+                    selectedUnits += qty;
+                    const line = qty * price;
+                    payableTotal += line;
+                    lineTotalEl.textContent = '৳' + line.toFixed(2);
+                    row.classList.remove('table-secondary', 'text-muted');
+                    if (skippedBadge) skippedBadge.classList.add('d-none');
+
+                    if (stockWarn) {
+                        if (qty > stock) {
+                            hasStockIssue = true;
+                            stockWarn.textContent = `(Only ${stock} available!)`;
+                            stockWarn.classList.remove('d-none');
+                        } else {
+                            stockWarn.classList.add('d-none');
+                        }
+                    }
+
+                    if (daysHintEl) {
+                        if (dailyDose > 0) {
+                            const approxDays = Math.round((qty / dailyDose) * 10) / 10;
+                            daysHintEl.textContent = `~${approxDays} ${approxDays === 1 ? 'day' : 'days'}`;
+                        } else {
+                            daysHintEl.textContent = `${qty} of ${prescribed}`;
+                        }
+                    }
+                } else {
+                    lineTotalEl.textContent = '৳0.00';
+                    row.classList.add('table-secondary', 'text-muted');
+                    if (skippedBadge) skippedBadge.classList.remove('d-none');
+                    if (stockWarn) stockWarn.classList.add('d-none');
+                    if (daysHintEl) daysHintEl.textContent = 'Skipped';
+                }
+            });
+
+            return { selectedMeds, totalMeds, selectedUnits, prescribedUnits, payableTotal, fullTotal, hasStockIssue };
+        }
+
+        function updateDispenseTotals() {
+            const form = document.getElementById('dispenseForm');
+            if (!form) return;
+
+            const s = getDispenseSummary();
+            const grandEl = document.getElementById('payableGrandTotal');
+            const summaryEl = document.getElementById('selectedItemsSummary');
+            const fullCompEl = document.getElementById('fullTotalComparison');
+            const submitBtn = document.getElementById('dispenseSubmitBtn');
+            const selectAll = document.getElementById('selectAllMeds');
+
+            if (grandEl) grandEl.textContent = '৳' + s.payableTotal.toFixed(2);
+            if (summaryEl) summaryEl.textContent = `${s.selectedMeds}/${s.totalMeds}`;
+            if (fullCompEl) {
+                fullCompEl.classList.toggle('d-none', s.payableTotal >= s.fullTotal - 0.001);
+            }
+            if (submitBtn) {
+                submitBtn.disabled = s.selectedUnits <= 0;
+            }
+            if (selectAll && s.totalMeds > 0) {
+                selectAll.checked = s.selectedMeds === s.totalMeds;
+                selectAll.indeterminate = s.selectedMeds > 0 && s.selectedMeds < s.totalMeds;
+            }
+        }
+
+        function setActivePresetButton(activeBtn, label) {
+            document.querySelectorAll('.preset-days-btn').forEach(btn => {
+                btn.classList.remove('btn-primary', 'active');
+                btn.classList.add('btn-outline-secondary');
+            });
+            if (activeBtn) {
+                activeBtn.classList.remove('btn-outline-secondary');
+                activeBtn.classList.add('btn-primary', 'active');
+            }
+            const modeBadge = document.getElementById('dispenseModeBadge');
+            if (modeBadge) modeBadge.textContent = label;
+        }
+
+        function applyDaysSelection(days, activeBtn) {
+            const rows = document.querySelectorAll('.dispense-row');
+            const isFull = days === 'full';
+            const numDays = isFull ? 0 : parseInt(days, 10);
+
+            rows.forEach(row => {
+                const cb = row.querySelector('.med-select-cb');
+                const qtyInput = row.querySelector('.med-qty-input');
+                const prescribed = parseInt(row.dataset.prescribed || '0', 10);
+                const dailyDose = parseFloat(row.dataset.dailyDose || '0');
+                const duration = parseInt(row.dataset.duration || '0', 10);
+
+                if (isFull) {
+                    cb.checked = true;
+                    qtyInput.value = prescribed;
+                    qtyInput.dataset.lastQty = String(prescribed);
+                    return;
+                }
+
+                if (!cb.checked) {
+                    return; // respect medicines the patient opted out of
+                }
+
+                let calcQty;
+                if (dailyDose > 0) {
+                    calcQty = Math.min(prescribed, Math.max(1, Math.ceil(dailyDose * numDays)));
+                } else if (duration > 0) {
+                    calcQty = Math.min(prescribed, Math.max(1, Math.ceil((prescribed * numDays) / duration)));
+                } else {
+                    calcQty = prescribed;
+                }
+                qtyInput.value = calcQty;
+                qtyInput.dataset.lastQty = String(calcQty);
+            });
+
+            const label = isFull ? 'Full Prescription' : `${numDays} ${numDays === 1 ? 'Day' : 'Days'} Supply`;
+            setActivePresetButton(activeBtn, label);
+            updateDispenseTotals();
+        }
+
+        (function initPharmacyDispenseControls() {
+            const form = document.getElementById('dispenseForm');
+            if (!form) return;
+
+            document.querySelectorAll('.preset-days-btn').forEach(btn => {
+                btn.addEventListener('click', () => applyDaysSelection(btn.dataset.days, btn));
+            });
+
+            const applyCustomBtn = document.getElementById('applyCustomDaysBtn');
+            const customDaysInput = document.getElementById('customDaysInput');
+            if (applyCustomBtn && customDaysInput) {
+                applyCustomBtn.addEventListener('click', () => {
+                    const val = parseInt(customDaysInput.value || '0', 10);
+                    if (Number.isNaN(val) || val < 1) {
+                        customDaysInput.focus();
+                        return;
+                    }
+                    applyDaysSelection(val, null);
+                });
+                customDaysInput.addEventListener('keydown', (e) => {
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyCustomBtn.click();
+                    }
+                });
+            }
+
+            const selectAll = document.getElementById('selectAllMeds');
+            if (selectAll) {
+                selectAll.addEventListener('change', () => {
+                    document.querySelectorAll('.dispense-row').forEach(row => {
+                        const cb = row.querySelector('.med-select-cb');
+                        const qtyInput = row.querySelector('.med-qty-input');
+                        const prescribed = parseInt(row.dataset.prescribed || '0', 10);
+                        cb.checked = selectAll.checked;
+                        if (cb.checked && (parseInt(qtyInput.value || '0', 10) <= 0)) {
+                            qtyInput.value = qtyInput.dataset.lastQty || prescribed;
+                        }
+                    });
+                    setActivePresetButton(null, 'Custom Selection');
+                    updateDispenseTotals();
+                });
+            }
+
+            document.querySelectorAll('.dispense-row').forEach(row => {
+                const cb = row.querySelector('.med-select-cb');
+                const qtyInput = row.querySelector('.med-qty-input');
+                const prescribed = parseInt(row.dataset.prescribed || '0', 10);
+                qtyInput.dataset.lastQty = qtyInput.value;
+
+                cb.addEventListener('change', () => {
+                    if (cb.checked && parseInt(qtyInput.value || '0', 10) <= 0) {
+                        const restore = parseInt(qtyInput.dataset.lastQty || String(prescribed), 10);
+                        qtyInput.value = restore > 0 ? restore : prescribed;
+                    }
+                    setActivePresetButton(null, 'Custom Selection');
+                    updateDispenseTotals();
+                });
+
+                qtyInput.addEventListener('input', () => {
+                    let val = parseInt(qtyInput.value || '0', 10);
+                    if (Number.isNaN(val)) val = 0;
+                    if (val > prescribed) {
+                        val = prescribed;
+                        qtyInput.value = prescribed;
+                    } else if (val < 0) {
+                        val = 0;
+                        qtyInput.value = 0;
+                    }
+                    if (val > 0) {
+                        cb.checked = true;
+                        qtyInput.dataset.lastQty = String(val);
+                    } else {
+                        cb.checked = false;
+                    }
+                    setActivePresetButton(null, 'Custom Selection');
+                    updateDispenseTotals();
+                });
+            });
+
+            document.querySelectorAll('.billing-mode-radio').forEach(radio => {
+                radio.addEventListener('change', () => {
+                    const isCounter = document.getElementById('modeCounterPayment')?.checked;
+                    const fields = document.getElementById('counterPaymentFields');
+                    const label = document.getElementById('dispenseSubmitLabel');
+                    if (fields) fields.classList.toggle('d-none', !isCounter);
+                    if (label) label.textContent = isCounter ? 'Collect Payment & Dispense' : 'Dispense to Ward';
+                });
+            });
+
+            updateDispenseTotals();
+        })();
+
         function confirmDispense() {
+            const s = getDispenseSummary();
+            if (s.selectedUnits <= 0) {
+                Swal.fire({
+                    title: 'Nothing Selected',
+                    text: 'Please select at least one medicine with quantity greater than 0 to dispense.',
+                    icon: 'info'
+                });
+                return;
+            }
+
+            const isPartial = s.selectedUnits < s.prescribedUnits;
+            const checkedRadio = document.querySelector('.billing-mode-radio:checked');
+            const hiddenMode = document.getElementById('hiddenBillingMode');
+            const billingMode = checkedRadio ? checkedRadio.value : (hiddenMode ? hiddenMode.value : 'CounterPayment');
+            const payMethod = document.getElementById('paymentMethodSelect')?.value || 'Cash';
+
+            const settlementLine = billingMode === 'CounterPayment'
+                ? `<div class="mt-2 small text-success fw-semibold"><i class="bi bi-cash-coin me-1"></i>Collecting ৳${s.payableTotal.toFixed(2)} via ${payMethod} at counter (generates Paid invoice).</div>`
+                : `<div class="mt-2 small text-info fw-semibold"><i class="bi bi-hospital me-1"></i>Charging ৳${s.payableTotal.toFixed(2)} to patient's active admission bill.</div>`;
+
+            const detailLine = isPartial
+                ? `Dispensing <strong>${s.selectedMeds} of ${s.totalMeds}</strong> medicines (<strong>${s.selectedUnits} of ${s.prescribedUnits}</strong> prescribed units).<br/>Payable total: <strong>৳${s.payableTotal.toFixed(2)}</strong> <span class="text-muted">(Full prescribed: ৳${s.fullTotal.toFixed(2)})</span>`
+                : `Dispensing full prescription: <strong>${s.totalMeds}</strong> medicines (<strong>${s.prescribedUnits}</strong> units).<br/>Payable total: <strong>৳${s.payableTotal.toFixed(2)}</strong>`;
+
+            const stockNote = s.hasStockIssue
+                ? '<div class="text-danger small mt-2"><i class="bi bi-exclamation-triangle me-1"></i>One or more selected quantities exceed current stock and may be rejected.</div>'
+                : '';
+
             Swal.fire({
-                title: 'Dispense Medicines?',
-                text: "This action will permanently deduct the quantities from the inventory stock.",
-                icon: 'warning',
+                title: billingMode === 'CounterPayment' ? 'Collect Payment & Dispense?' : 'Dispense to Inpatient Ward?',
+                html: detailLine + settlementLine + stockNote,
+                icon: isPartial ? 'question' : 'warning',
                 showCancelButton: true,
                 confirmButtonColor: '#198754',
                 cancelButtonColor: '#6c757d',
-                confirmButtonText: '<i class="bi bi-box-arrow-right me-1"></i> Yes, dispense it'
+                confirmButtonText: billingMode === 'CounterPayment'
+                    ? `<i class="bi bi-check-circle me-1"></i> Collect ৳${s.payableTotal.toFixed(2)} &amp; Dispense`
+                    : '<i class="bi bi-box-arrow-right me-1"></i> Confirm Dispense'
             }).then((result) => {
                 if (result.isConfirmed) {
                     document.getElementById('dispenseForm').submit();

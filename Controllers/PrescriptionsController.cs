@@ -446,6 +446,19 @@ namespace HospitalManagementSystem.Controllers
 
             if (prescription == null) return NotFound();
 
+            ViewBag.HasActiveAdmission = await _context.Admissions
+                .AsNoTracking()
+                .AnyAsync(a => a.PatientId == prescription.PatientId && a.DischargeDate == null);
+
+            ViewBag.LinkedBill = await _context.BillItems
+                .AsNoTracking()
+                .Include(bi => bi.Bill)
+                    .ThenInclude(b => b!.PaymentTransactions)
+                .Where(bi => bi.PrescriptionId == prescription.Id && bi.Bill != null)
+                .Select(bi => bi.Bill)
+                .OrderByDescending(b => b!.CreatedAt)
+                .FirstOrDefaultAsync();
+
             ViewBag.PatientInstructionSuggestions = await _context.AiSuggestions
                 .Include(s => s.ReviewedBy)
                 .Where(s => s.SuggestionType == AiSuggestionType.PatientInstructions && s.TargetEntityId == prescription.Id)
@@ -508,11 +521,23 @@ namespace HospitalManagementSystem.Controllers
             return View(prescription);
         }
 
+        public class DispenseItemInput
+        {
+            public int PrescriptionItemId { get; set; }
+            public bool Selected { get; set; }
+            public int Quantity { get; set; }
+        }
+
         // POST: Prescriptions/Dispense/5
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Pharmacist")]
-        public async Task<IActionResult> Dispense(int id)
+        public async Task<IActionResult> Dispense(
+            int id,
+            List<DispenseItemInput>? items = null,
+            string? billingMode = null,
+            string? paymentMethod = null,
+            string? paymentReference = null)
         {
             int? pharmacistUserId = null;
             var userIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
@@ -521,12 +546,82 @@ namespace HospitalManagementSystem.Controllers
                 pharmacistUserId = uid;
             }
 
-            var result = await _pharmacyService.DispenseAsync(id, pharmacistUserId);
+            IReadOnlyDictionary<int, int>? customQuantities = null;
+            if (items != null && items.Count > 0)
+            {
+                customQuantities = items
+                    .GroupBy(i => i.PrescriptionItemId)
+                    .ToDictionary(g => g.Key, g =>
+                    {
+                        var entry = g.Last();
+                        return entry.Selected ? entry.Quantity : 0;
+                    });
+            }
+
+            PharmacyCounterPayment? counterPayment = null;
+            if (!string.IsNullOrWhiteSpace(billingMode))
+            {
+                if (string.Equals(billingMode, "ChargeAdmission", StringComparison.OrdinalIgnoreCase))
+                {
+                    var rxPatientId = await _context.Prescriptions
+                        .AsNoTracking()
+                        .Where(p => p.Id == id)
+                        .Select(p => (int?)p.PatientId)
+                        .FirstOrDefaultAsync();
+
+                    if (!rxPatientId.HasValue)
+                    {
+                        return NotFound();
+                    }
+
+                    var hasActiveAdmission = await _context.Admissions
+                        .AsNoTracking()
+                        .AnyAsync(a => a.PatientId == rxPatientId.Value && a.DischargeDate == null);
+
+                    if (!hasActiveAdmission)
+                    {
+                        TempData["ErrorMessage"] = "Cannot defer payment for an outpatient. Please collect payment at the pharmacy counter before dispensing.";
+                        return RedirectToAction(nameof(Details), new { id });
+                    }
+                }
+                else if (string.Equals(billingMode, "CounterPayment", StringComparison.OrdinalIgnoreCase))
+                {
+                    counterPayment = new PharmacyCounterPayment(
+                        string.IsNullOrWhiteSpace(paymentMethod) ? "Cash" : paymentMethod,
+                        paymentReference);
+                }
+                else
+                {
+                    TempData["ErrorMessage"] = "Invalid billing mode selected.";
+                    return RedirectToAction(nameof(Details), new { id });
+                }
+            }
+
+            var result = await _pharmacyService.DispenseAsync(id, pharmacistUserId, customQuantities, counterPayment);
             if (result.IsNotFound) return NotFound();
 
             if (result.Succeeded)
             {
-                TempData["SuccessMessage"] = "Medicines dispensed successfully. Stock has been updated.";
+                var prescribedItems = result.Value?.PrescriptionItems ?? new List<PrescriptionItem>();
+                var isPartial = prescribedItems.Any(pi => pi.DispensedQuantity.HasValue && pi.DispensedQuantity.Value < pi.Quantity);
+                var paymentSuffix = counterPayment != null
+                    ? $" Counter payment ({counterPayment.PaymentMethod}) recorded and invoice marked Paid."
+                    : string.Equals(billingMode, "ChargeAdmission", StringComparison.OrdinalIgnoreCase)
+                        ? " Charge added to patient's active admission bill."
+                        : string.Empty;
+
+                if (isPartial)
+                {
+                    var dispensedUnits = prescribedItems.Sum(pi => pi.EffectiveDispensedQuantity);
+                    var prescribedUnits = prescribedItems.Sum(pi => pi.Quantity);
+                    TempData["SuccessMessage"] = $"Medicines dispensed (partial fulfillment: {dispensedUnits} of {prescribedUnits} prescribed units). Stock updated.{paymentSuffix}";
+                }
+                else
+                {
+                    TempData["SuccessMessage"] = string.IsNullOrEmpty(paymentSuffix)
+                        ? "Medicines dispensed successfully. Stock has been updated."
+                        : $"Medicines dispensed successfully. Stock updated.{paymentSuffix}";
+                }
             }
             else
             {

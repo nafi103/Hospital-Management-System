@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Security.Claims;
 using System.Threading;
 using System.Threading.Tasks;
@@ -21,11 +22,18 @@ namespace HospitalManagementSystem.Services
         public static PharmacyResult<T> ConcurrencyConflict(string error) => new(false, default, error, IsConcurrencyConflict: true);
     }
 
+    public record PharmacyCounterPayment(
+        string PaymentMethod,
+        string? ExternalTransactionId = null,
+        string? Notes = null);
+
     public interface IPharmacyDispenseService
     {
         Task<PharmacyResult<Prescription>> DispenseAsync(
             int prescriptionId,
             int? pharmacistUserId,
+            IReadOnlyDictionary<int, int>? customDispenseQuantities = null,
+            PharmacyCounterPayment? counterPayment = null,
             CancellationToken ct = default);
 
         Task<PharmacyResult<Prescription>> CancelAsync(

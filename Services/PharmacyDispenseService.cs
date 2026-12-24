@@ -15,15 +15,23 @@ namespace HospitalManagementSystem.Services
         private readonly ApplicationDbContext _context;
         private readonly IClinicalAccessService _clinicalAccess;
         private readonly ILogger<PharmacyDispenseService> _logger;
+        private readonly ILedgerIntegrityService _ledgerService;
+
+        private static readonly HashSet<string> AllowedCounterPaymentMethods = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "Cash", "Card", "bKash"
+        };
 
         public PharmacyDispenseService(
             ApplicationDbContext context,
             IClinicalAccessService clinicalAccess,
-            ILogger<PharmacyDispenseService> logger)
+            ILogger<PharmacyDispenseService> logger,
+            ILedgerIntegrityService? ledgerService = null)
         {
             _context = context;
             _clinicalAccess = clinicalAccess;
             _logger = logger;
+            _ledgerService = ledgerService ?? new LedgerIntegrityService(context, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerIntegrityService>.Instance);
         }
 
         private bool IsNpgsql => _context.Database.ProviderName?.Contains("Npgsql", StringComparison.OrdinalIgnoreCase) == true;
@@ -32,15 +40,70 @@ namespace HospitalManagementSystem.Services
         public async Task<PharmacyResult<Prescription>> DispenseAsync(
             int prescriptionId,
             int? pharmacistUserId,
+            IReadOnlyDictionary<int, int>? customDispenseQuantities = null,
+            PharmacyCounterPayment? counterPayment = null,
             CancellationToken ct = default)
         {
+            string? normalizedPaymentMethod = null;
+            if (counterPayment != null)
+            {
+                var trimmedMethod = counterPayment.PaymentMethod?.Trim() ?? string.Empty;
+                if (!AllowedCounterPaymentMethods.Contains(trimmedMethod))
+                {
+                    return PharmacyResult<Prescription>.Fail("Invalid pharmacy counter payment method. Use Cash, Card, or bKash.");
+                }
+                normalizedPaymentMethod = trimmedMethod.Equals("bkash", StringComparison.OrdinalIgnoreCase)
+                    ? "bKash"
+                    : char.ToUpperInvariant(trimmedMethod[0]) + trimmedMethod[1..].ToLowerInvariant();
+            }
+
             await using var transaction = await _context.Database.BeginTransactionAsync(ct);
             try
             {
                 var nowUtc = DateTime.UtcNow;
                 var today = HospitalClock.Today;
 
+                // Load items up front so custom dispense quantities are validated cleanly before status transition
+                var items = await _context.PrescriptionItems
+                    .Include(pi => pi.Medicine)
+                    .Where(pi => pi.PrescriptionId == prescriptionId)
+                    .OrderBy(pi => pi.MedicineId) // consistent lock ordering avoids deadlocks
+                    .ToListAsync(ct);
+
+                var targetQuantities = new Dictionary<int, int>(items.Count);
+                int totalToDispense = 0;
+                foreach (var item in items)
+                {
+                    var medName = item.Medicine?.Name ?? $"Medicine #{item.MedicineId}";
+                    int targetQty;
+                    if (customDispenseQuantities == null)
+                    {
+                        targetQty = item.Quantity;
+                    }
+                    else
+                    {
+                        targetQty = customDispenseQuantities.TryGetValue(item.Id, out var requested) ? requested : 0;
+                        if (targetQty < 0 || targetQty > item.Quantity)
+                        {
+                            await transaction.RollbackAsync(ct);
+                            return PharmacyResult<Prescription>.Fail(
+                                $"Dispensed quantity for {medName} must be between 0 and {item.Quantity} (prescribed).");
+                        }
+                    }
+
+                    targetQuantities[item.Id] = targetQty;
+                    totalToDispense += targetQty;
+                }
+
+                if (customDispenseQuantities != null && items.Count > 0 && totalToDispense <= 0)
+                {
+                    await transaction.RollbackAsync(ct);
+                    return PharmacyResult<Prescription>.Fail(
+                        "Select at least one medicine with quantity greater than 0 to dispense.");
+                }
+
                 // 1. Atomic status transition PendingPharmacy -> Dispensed (guards double-dispense races)
+                var markBilled = counterPayment != null;
                 Prescription? prescription;
                 if (IsRelational)
                 {
@@ -48,6 +111,7 @@ namespace HospitalManagementSystem.Services
                         .Where(p => p.Id == prescriptionId && p.Status == PrescriptionStatus.PendingPharmacy)
                         .ExecuteUpdateAsync(s => s
                             .SetProperty(p => p.Status, PrescriptionStatus.Dispensed)
+                            .SetProperty(p => p.IsBilled, p => markBilled ? true : p.IsBilled)
                             .SetProperty(p => p.DispensedById, pharmacistUserId)
                             .SetProperty(p => p.DispensedAt, nowUtc)
                             .SetProperty(p => p.UpdatedAt, nowUtc), ct);
@@ -71,16 +135,18 @@ namespace HospitalManagementSystem.Services
                     }
                 }
 
-                var items = await _context.PrescriptionItems
-                    .Include(pi => pi.Medicine)
-                    .Where(pi => pi.PrescriptionId == prescriptionId)
-                    .OrderBy(pi => pi.MedicineId) // consistent lock ordering avoids deadlocks
-                    .ToListAsync(ct);
-
-                // 2. Unified FEFO batch allocation + stock decrement
+                // 2. Unified FEFO batch allocation + stock decrement (skipped items keep DispensedQuantity = 0)
                 var medicineDeltas = new Dictionary<int, (int Qty, string Name)>();
                 foreach (var item in items)
                 {
+                    var targetQty = targetQuantities[item.Id];
+                    item.DispensedQuantity = targetQty;
+
+                    if (targetQty == 0)
+                    {
+                        continue; // Patient opted out of this medicine (e.g. already has it at home)
+                    }
+
                     var medicine = item.Medicine ?? await _context.Medicines.FindAsync(new object[] { item.MedicineId }, ct);
                     var medName = medicine?.Name ?? $"Medicine #{item.MedicineId}";
 
@@ -110,14 +176,14 @@ namespace HospitalManagementSystem.Services
                             .ToList();
 
                         var nonExpiredStock = nonExpiredBatches.Sum(b => b.QuantityRemaining);
-                        if (nonExpiredStock < item.Quantity)
+                        if (nonExpiredStock < targetQty)
                         {
                             await transaction.RollbackAsync(ct);
                             return PharmacyResult<Prescription>.Fail(
-                                $"FEFO Inventory Lock: Cannot dispense {medName}. Non-expired batch stock is {nonExpiredStock}, but {item.Quantity} was requested. Expired batches are blocked from dispensing.");
+                                $"FEFO Inventory Lock: Cannot dispense {medName}. Non-expired batch stock is {nonExpiredStock}, but {targetQty} was requested. Expired batches are blocked from dispensing.");
                         }
 
-                        var needed = item.Quantity;
+                        var needed = targetQty;
                         foreach (var batch in nonExpiredBatches)
                         {
                             var deduct = Math.Min(needed, batch.QuantityRemaining);
@@ -128,21 +194,28 @@ namespace HospitalManagementSystem.Services
                         }
                     }
 
-                    if (medicine == null || medicine.StockQuantity < item.Quantity)
+                    if (medicine == null || medicine.StockQuantity < targetQty)
                     {
                         await transaction.RollbackAsync(ct);
                         var currentStock = medicine?.StockQuantity ?? 0;
                         return PharmacyResult<Prescription>.Fail(
-                            $"Insufficient stock for {medName}. Requested: {item.Quantity}, Available: {currentStock}. Dispensing cancelled.");
+                            $"Insufficient stock for {medName}. Requested: {targetQty}, Available: {currentStock}. Dispensing cancelled.");
                     }
 
-                    medicineDeltas[item.MedicineId] = (item.Quantity, medName);
+                    if (medicineDeltas.TryGetValue(item.MedicineId, out var existingDelta))
+                    {
+                        medicineDeltas[item.MedicineId] = (existingDelta.Qty + targetQty, medName);
+                    }
+                    else
+                    {
+                        medicineDeltas[item.MedicineId] = (targetQty, medName);
+                    }
                 }
 
                 // 3. Apply stock decrements atomically (relational) or on tracked entities (InMemory)
                 if (IsRelational)
                 {
-                    await _context.SaveChangesAsync(ct); // persists locked FEFO batch deductions with xmin safety
+                    await _context.SaveChangesAsync(ct); // persists DispensedQuantity & locked FEFO batch deductions with xmin safety
 
                     foreach (var (medId, info) in medicineDeltas)
                     {
@@ -167,6 +240,10 @@ namespace HospitalManagementSystem.Services
                 else
                 {
                     prescription!.Status = PrescriptionStatus.Dispensed;
+                    if (markBilled)
+                    {
+                        prescription.IsBilled = true;
+                    }
                     prescription.DispensedById = pharmacistUserId;
                     prescription.DispensedAt = nowUtc;
                     prescription.UpdatedAt = nowUtc;
@@ -184,9 +261,70 @@ namespace HospitalManagementSystem.Services
                     await _context.SaveChangesAsync(ct);
                 }
 
+                // 4. Optional Pharmacy Counter POS: create Paid Bill + hash-chained PaymentTransaction atomically
+                if (counterPayment != null && normalizedPaymentMethod != null)
+                {
+                    var billTotal = Math.Round(items.Sum(i => i.EffectiveDispensedQuantity * i.UnitPrice), 2);
+                    if (billTotal > 0m)
+                    {
+                        var isPartialFulfillment = items.Any(i => i.DispensedQuantity.HasValue && i.DispensedQuantity.Value < i.Quantity);
+                        var bill = new Bill
+                        {
+                            PatientId = prescription!.PatientId,
+                            AdmissionId = null,
+                            SubtotalAmount = billTotal,
+                            DiscountAmount = 0m,
+                            NetTotal = billTotal,
+                            PaidAmount = billTotal,
+                            Status = BillStatus.Paid,
+                            CreatedAt = nowUtc,
+                            UpdatedAt = nowUtc,
+                            BillItems = new List<BillItem>
+                            {
+                                new BillItem
+                                {
+                                    Department = DepartmentType.Pharmacy,
+                                    Description = isPartialFulfillment
+                                        ? $"Pharmacy Counter Sale (Partial) — Prescription #{prescription.Id}"
+                                        : $"Pharmacy Counter Sale — Prescription #{prescription.Id}",
+                                    Amount = billTotal,
+                                    PrescriptionId = prescription.Id
+                                }
+                            }
+                        };
+                        _context.Bills.Add(bill);
+                        await _context.SaveChangesAsync(ct); // obtain Bill.Id before hashing PaymentTransaction
+
+                        var refCode = string.IsNullOrWhiteSpace(counterPayment.ExternalTransactionId)
+                            ? $"PHARM-{normalizedPaymentMethod.ToUpperInvariant()}-{Guid.NewGuid().ToString("N")[..8].ToUpperInvariant()}"
+                            : counterPayment.ExternalTransactionId.Trim();
+
+                        var tx = new PaymentTransaction
+                        {
+                            BillId = bill.Id,
+                            Amount = billTotal,
+                            PaymentMethod = normalizedPaymentMethod,
+                            TransactionId = refCode,
+                            ProcessedById = pharmacistUserId,
+                            TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(nowUtc),
+                            TransactionType = PaymentTransactionType.Payment,
+                            Notes = string.IsNullOrWhiteSpace(counterPayment.Notes)
+                                ? $"Pharmacy counter POS payment (Prescription #{prescription.Id})"
+                                : counterPayment.Notes.Trim()
+                        };
+
+                        await _ledgerService.StampTransactionAsync(tx, ct);
+                        _context.PaymentTransactions.Add(tx);
+                        await _context.SaveChangesAsync(ct);
+
+                        _logger.LogInformation("Pharmacy Counter POS Bill #{BillId} (৳{Amount:0.00}, {Method}) settled atomically for Prescription #{PrescriptionId}.",
+                            bill.Id, billTotal, normalizedPaymentMethod, prescriptionId);
+                    }
+                }
+
                 await transaction.CommitAsync(ct);
-                _logger.LogInformation("Prescription #{PrescriptionId} dispensed by Pharmacist #{PharmacistId} ({ItemCount} line items).",
-                    prescriptionId, pharmacistUserId, items.Count);
+                _logger.LogInformation("Prescription #{PrescriptionId} dispensed by Pharmacist #{PharmacistId} ({TotalUnits} units across {DispensedCount}/{ItemCount} line items).",
+                    prescriptionId, pharmacistUserId, totalToDispense, medicineDeltas.Count, items.Count);
 
                 return PharmacyResult<Prescription>.Ok(prescription!);
             }

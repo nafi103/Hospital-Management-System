@@ -530,7 +530,7 @@ namespace HospitalManagementSystem.Services
                 var pharmacyCharge = await _context.Prescriptions
                     .Where(p => p.PatientId == admission.PatientId && p.Status == PrescriptionStatus.Dispensed && p.IsBilled)
                     .SelectMany(p => p.PrescriptionItems)
-                    .SumAsync(i => (decimal?)(i.Quantity * i.UnitPrice)) ?? 0m;
+                    .SumAsync(i => (decimal?)((i.DispensedQuantity ?? i.Quantity) * i.UnitPrice)) ?? 0m;
 
                 var bill = new Bill
                 {

@@ -295,7 +295,7 @@ namespace HospitalManagementSystem.Services
                 .Include(p => p.PrescriptionItems)
                 .Where(p => p.PatientId == admission.PatientId && p.Status == PrescriptionStatus.Dispensed && !p.IsBilled)
                 .ToListAsync(ct);
-            var unbilledPharmacyTotal = unbilledPrescriptions.Sum(p => p.PrescriptionItems.Sum(pi => pi.Quantity * pi.UnitPrice));
+            var unbilledPharmacyTotal = unbilledPrescriptions.Sum(p => p.PrescriptionItems.Sum(pi => pi.EffectiveDispensedQuantity * pi.UnitPrice));
 
             var cabinRent = await _billingService.CalculateAdmissionCabinRentAsync(admission, ct: ct);
 

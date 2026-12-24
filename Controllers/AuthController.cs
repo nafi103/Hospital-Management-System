@@ -272,7 +272,7 @@ namespace HospitalManagementSystem.Controllers
             {
                 "Doctor" => RedirectToAction("Index", "DoctorDashboard"),
                 "Assistant" => RedirectToAction("Index", "Appointments"),
-                "Pharmacist" => RedirectToAction("Index", "Prescriptions"),
+                "Pharmacist" => RedirectToAction("Index", "PharmacyDashboard"),
                 "Receptionist" => RedirectToAction("Index", "Reception"),
                 "Patient" => RedirectToAction("Index", "Portal"),
                 _ => RedirectToAction("Index", "Home")

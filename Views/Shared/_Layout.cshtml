@@ -115,6 +115,10 @@
                 else if (User.IsInRole("Pharmacist"))
                 {
                     <div class="nav-section-title">Pharmacy</div>
+                    <a class="sidebar-nav-link @(currentController == "PharmacyDashboard" ? "active" : "")" asp-controller="PharmacyDashboard" asp-action="Index">
+                        <i class="bi bi-speedometer2"></i>
+                        <span>Sales & Dashboard</span>
+                    </a>
                     <a class="sidebar-nav-link @(currentController == "Prescriptions" ? "active" : "")" asp-controller="Prescriptions" asp-action="Index">
                         <i class="bi bi-file-earmark-medical"></i>
                         <span>Prescriptions</span>
@@ -195,6 +199,10 @@
                     </a>
 
                     <div class="nav-section-title mt-2">Pharmacy & Billing</div>
+                    <a class="sidebar-nav-link @(currentController == "PharmacyDashboard" ? "active" : "")" asp-controller="PharmacyDashboard" asp-action="Index">
+                        <i class="bi bi-graph-up-arrow"></i>
+                        <span>Pharmacy Sales</span>
+                    </a>
                     <a class="sidebar-nav-link @(currentController == "Medicines" ? "active" : "")" asp-controller="Medicines" asp-action="Index">
                         <i class="bi bi-capsule"></i>
                         <span>Medicines</span>

@@ -1294,6 +1294,9 @@ namespace Hospital_Management_System.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("DispensedQuantity")
+                        .HasColumnType("integer");
+
                     b.Property<decimal>("DoseAfternoon")
                         .HasPrecision(6, 2)
                         .HasColumnType("numeric(6,2)");
@@ -1339,6 +1342,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.ToTable("PrescriptionItems", t =>
                         {
+                            t.HasCheckConstraint("ck_prescription_items_dispensed_qty_bound", "\"DispensedQuantity\" IS NULL OR (\"DispensedQuantity\" >= 0 AND \"DispensedQuantity\" <= \"Quantity\")");
+
                             t.HasCheckConstraint("ck_prescription_items_price_nonneg", "\"UnitPrice\" >= 0");
 
                             t.HasCheckConstraint("ck_prescription_items_qty_pos", "\"Quantity\" > 0");
