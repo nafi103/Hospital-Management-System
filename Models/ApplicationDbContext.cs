@@ -33,6 +33,107 @@ namespace HospitalManagementSystem.Models
         {
             base.OnModelCreating(modelBuilder);
 
+            // Soft-delete query filters so archived records stay hidden from normal queries
+            // while remaining intact in PostgreSQL for legal/clinical retention.
+            modelBuilder.Entity<Patient>().HasQueryFilter(p => !p.IsArchived);
+            modelBuilder.Entity<User>().HasQueryFilter(u => !u.IsArchived);
+
+            // Database-level CHECK constraints protecting financial, inventory, scheduling,
+            // and self-referential integrity even against direct SQL or concurrency edge cases.
+            modelBuilder.Entity<MedicineBatch>().ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_medicine_batches_qty_nonneg", "\"QuantityRemaining\" >= 0 AND \"InitialQuantity\" >= 0");
+                t.HasCheckConstraint("ck_medicine_batches_qty_bound", "\"QuantityRemaining\" <= \"InitialQuantity\"");
+            });
+            modelBuilder.Entity<Medicine>().ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_medicines_stock_nonneg", "\"StockQuantity\" >= 0");
+                t.HasCheckConstraint("ck_medicines_price_nonneg", "\"UnitPrice\" >= 0");
+            });
+            modelBuilder.Entity<PrescriptionItem>().ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_prescription_items_qty_pos", "\"Quantity\" > 0");
+                t.HasCheckConstraint("ck_prescription_items_price_nonneg", "\"UnitPrice\" >= 0");
+            });
+            modelBuilder.Entity<BillItem>().ToTable(t =>
+                t.HasCheckConstraint("ck_bill_items_amount_pos", "\"Amount\" > 0"));
+            modelBuilder.Entity<Bill>().ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_bills_amounts_nonneg", "\"SubtotalAmount\" >= 0 AND \"DiscountAmount\" >= 0 AND \"NetTotal\" >= 0 AND \"PaidAmount\" >= 0");
+                t.HasCheckConstraint("ck_bills_discount_lte_subtotal", "\"DiscountAmount\" <= \"SubtotalAmount\"");
+            });
+            modelBuilder.Entity<PaymentTransaction>().ToTable(t =>
+                t.HasCheckConstraint("ck_payment_transactions_amount_pos", "\"Amount\" > 0"));
+            modelBuilder.Entity<BedTransfer>().ToTable(t =>
+                t.HasCheckConstraint("ck_bed_transfers_date_order", "\"EndDate\" IS NULL OR \"EndDate\" >= \"StartDate\""));
+            modelBuilder.Entity<Appointment>().ToTable(t =>
+                t.HasCheckConstraint("ck_appointments_time_order", "\"EndTime\" > \"AppointmentDatetime\""));
+            modelBuilder.Entity<Patient>().ToTable(t =>
+                t.HasCheckConstraint("ck_patients_no_self_guardian", "\"GuardianPatientId\" IS NULL OR \"GuardianPatientId\" <> \"Id\""));
+            modelBuilder.Entity<User>().ToTable(t =>
+                t.HasCheckConstraint("ck_users_no_self_assigned_doctor", "\"AssignedDoctorId\" IS NULL OR \"AssignedDoctorId\" <> \"Id\""));
+
+            // Protect legal clinical & financial history from accidental cascade deletion.
+            modelBuilder.Entity<User>()
+                .HasOne(u => u.Role)
+                .WithMany(r => r.Users)
+                .HasForeignKey(u => u.RoleId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Admission>()
+                .HasOne(a => a.Patient)
+                .WithMany(p => p.Admissions)
+                .HasForeignKey(a => a.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Appointment>()
+                .HasOne(a => a.Patient)
+                .WithMany()
+                .HasForeignKey(a => a.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Operation>()
+                .HasOne(o => o.Patient)
+                .WithMany()
+                .HasForeignKey(o => o.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Prescription>()
+                .HasOne(p => p.Patient)
+                .WithMany()
+                .HasForeignKey(p => p.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Bill>()
+                .HasOne(b => b.Patient)
+                .WithMany()
+                .HasForeignKey(b => b.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PatientVital>()
+                .HasOne(v => v.Patient)
+                .WithMany()
+                .HasForeignKey(v => v.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<MedicalRecord>()
+                .HasOne(r => r.Patient)
+                .WithMany()
+                .HasForeignKey(r => r.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PatientAllergy>()
+                .HasOne(a => a.Patient)
+                .WithMany(p => p.Allergies)
+                .HasForeignKey(a => a.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<AiSuggestion>()
+                .HasOne(s => s.Patient)
+                .WithMany()
+                .HasForeignKey(s => s.PatientId)
+                .OnDelete(DeleteBehavior.Restrict);
+
             // Configure DeleteBehavior to Restrict for User relationships to prevent multiple cascade paths
             modelBuilder.Entity<Admission>()
                 .HasOne(a => a.AdmittingDoctor)
@@ -111,7 +212,7 @@ namespace HospitalManagementSystem.Models
                 .HasOne(pt => pt.Bill)
                 .WithMany(b => b.PaymentTransactions)
                 .HasForeignKey(pt => pt.BillId)
-                .OnDelete(DeleteBehavior.Cascade);
+                .OnDelete(DeleteBehavior.Restrict);
 
             // Filtered unique index: guarantees ledger idempotency for payment gateway transactions (bKash/card)
             modelBuilder.Entity<PaymentTransaction>()

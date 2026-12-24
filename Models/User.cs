@@ -29,6 +29,9 @@ namespace HospitalManagementSystem.Models
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
 
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+
         public int? AssignedDoctorId { get; set; }
         public User? AssignedDoctor { get; set; }
     }

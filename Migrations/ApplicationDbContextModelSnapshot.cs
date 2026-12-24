@@ -226,7 +226,10 @@ namespace Hospital_Management_System.Migrations
                         .HasDatabaseName("ix_appointments_doctor_slot_active")
                         .HasFilter("\"Status\" <> 2");
 
-                    b.ToTable("Appointments");
+                    b.ToTable("Appointments", t =>
+                        {
+                            t.HasCheckConstraint("ck_appointments_time_order", "\"EndTime\" > \"AppointmentDatetime\"");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Bed", b =>
@@ -318,7 +321,10 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("BedId");
 
-                    b.ToTable("BedTransfers");
+                    b.ToTable("BedTransfers", t =>
+                        {
+                            t.HasCheckConstraint("ck_bed_transfers_date_order", "\"EndDate\" IS NULL OR \"EndDate\" >= \"StartDate\"");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Bill", b =>
@@ -375,7 +381,12 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("PatientId");
 
-                    b.ToTable("Bills");
+                    b.ToTable("Bills", t =>
+                        {
+                            t.HasCheckConstraint("ck_bills_amounts_nonneg", "\"SubtotalAmount\" >= 0 AND \"DiscountAmount\" >= 0 AND \"NetTotal\" >= 0 AND \"PaidAmount\" >= 0");
+
+                            t.HasCheckConstraint("ck_bills_discount_lte_subtotal", "\"DiscountAmount\" <= \"SubtotalAmount\"");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.BillItem", b =>
@@ -403,7 +414,10 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("BillId");
 
-                    b.ToTable("BillItems");
+                    b.ToTable("BillItems", t =>
+                        {
+                            t.HasCheckConstraint("ck_bill_items_amount_pos", "\"Amount\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.MedicalRecord", b =>
@@ -500,7 +514,12 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("CreatedAt");
 
-                    b.ToTable("Medicines");
+                    b.ToTable("Medicines", t =>
+                        {
+                            t.HasCheckConstraint("ck_medicines_price_nonneg", "\"UnitPrice\" >= 0");
+
+                            t.HasCheckConstraint("ck_medicines_stock_nonneg", "\"StockQuantity\" >= 0");
+                        });
 
                     b.HasData(
                         new
@@ -626,7 +645,12 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("MedicineId", "ExpiryDate");
 
-                    b.ToTable("MedicineBatches");
+                    b.ToTable("MedicineBatches", t =>
+                        {
+                            t.HasCheckConstraint("ck_medicine_batches_qty_bound", "\"QuantityRemaining\" <= \"InitialQuantity\"");
+
+                            t.HasCheckConstraint("ck_medicine_batches_qty_nonneg", "\"QuantityRemaining\" >= 0 AND \"InitialQuantity\" >= 0");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Operation", b =>
@@ -682,6 +706,9 @@ namespace Hospital_Management_System.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<string>("BloodGroup")
                         .IsRequired()
                         .HasColumnType("text");
@@ -714,6 +741,9 @@ namespace Hospital_Management_System.Migrations
                     b.Property<string>("GuardianRelationship")
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
 
                     b.Property<bool>("IsChild")
                         .HasColumnType("boolean");
@@ -749,7 +779,10 @@ namespace Hospital_Management_System.Migrations
                     b.HasIndex("UserId")
                         .IsUnique();
 
-                    b.ToTable("Patients");
+                    b.ToTable("Patients", t =>
+                        {
+                            t.HasCheckConstraint("ck_patients_no_self_guardian", "\"GuardianPatientId\" IS NULL OR \"GuardianPatientId\" <> \"Id\"");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.PatientAllergy", b =>
@@ -923,7 +956,10 @@ namespace Hospital_Management_System.Migrations
                         .HasDatabaseName("ix_payment_transactions_transaction_id")
                         .HasFilter("\"TransactionId\" IS NOT NULL");
 
-                    b.ToTable("PaymentTransactions");
+                    b.ToTable("PaymentTransactions", t =>
+                        {
+                            t.HasCheckConstraint("ck_payment_transactions_amount_pos", "\"Amount\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Prescription", b =>
@@ -1049,7 +1085,12 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("PrescriptionId");
 
-                    b.ToTable("PrescriptionItems");
+                    b.ToTable("PrescriptionItems", t =>
+                        {
+                            t.HasCheckConstraint("ck_prescription_items_price_nonneg", "\"UnitPrice\" >= 0");
+
+                            t.HasCheckConstraint("ck_prescription_items_qty_pos", "\"Quantity\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Role", b =>
@@ -1137,6 +1178,9 @@ namespace Hospital_Management_System.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<DateTime?>("ArchivedAt")
+                        .HasColumnType("timestamp with time zone");
+
                     b.Property<int?>("AssignedDoctorId")
                         .HasColumnType("integer");
 
@@ -1150,6 +1194,9 @@ namespace Hospital_Management_System.Migrations
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasColumnType("text");
+
+                    b.Property<bool>("IsArchived")
+                        .HasColumnType("boolean");
 
                     b.Property<string>("PasswordHash")
                         .IsRequired()
@@ -1176,7 +1223,10 @@ namespace Hospital_Management_System.Migrations
                     b.HasIndex("Username")
                         .IsUnique();
 
-                    b.ToTable("Users");
+                    b.ToTable("Users", t =>
+                        {
+                            t.HasCheckConstraint("ck_users_no_self_assigned_doctor", "\"AssignedDoctorId\" IS NULL OR \"AssignedDoctorId\" <> \"Id\"");
+                        });
 
                     b.HasData(
                         new
@@ -1185,6 +1235,7 @@ namespace Hospital_Management_System.Migrations
                             Category = "Management",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FullName = "System Admin",
+                            IsArchived = false,
                             PasswordHash = "",
                             RoleId = 1,
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1196,6 +1247,7 @@ namespace Hospital_Management_System.Migrations
                             Category = "Consultant",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FullName = "Dr. Mock",
+                            IsArchived = false,
                             PasswordHash = "",
                             RoleId = 2,
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1207,6 +1259,7 @@ namespace Hospital_Management_System.Migrations
                             Category = "Pharmacy",
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FullName = "Pharmacist Mock",
+                            IsArchived = false,
                             PasswordHash = "",
                             RoleId = 4,
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
@@ -1225,7 +1278,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany("Admissions")
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("AdmittingDoctor");
@@ -1247,7 +1300,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HospitalManagementSystem.Models.User", "ReviewedBy")
@@ -1271,7 +1324,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Doctor");
@@ -1312,7 +1365,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Admission");
@@ -1348,7 +1401,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Appointment");
@@ -1374,7 +1427,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HospitalManagementSystem.Models.User", "Surgeon")
@@ -1416,7 +1469,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany("Allergies")
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HospitalManagementSystem.Models.User", "RecordedBy")
@@ -1439,7 +1492,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HospitalManagementSystem.Models.User", "RecordedBy")
@@ -1460,7 +1513,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Bill", "Bill")
                         .WithMany("PaymentTransactions")
                         .HasForeignKey("BillId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.HasOne("HospitalManagementSystem.Models.User", "ProcessedBy")
@@ -1499,7 +1552,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("Appointment");
@@ -1541,7 +1594,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasOne("HospitalManagementSystem.Models.Role", "Role")
                         .WithMany("Users")
                         .HasForeignKey("RoleId")
-                        .OnDelete(DeleteBehavior.Cascade)
+                        .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
                     b.Navigation("AssignedDoctor");

@@ -36,6 +36,9 @@ namespace HospitalManagementSystem.Models
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
 
+        public bool IsArchived { get; set; }
+        public DateTime? ArchivedAt { get; set; }
+
         public string MedicalHistoryJson { get; set; } = "[]";
         
         public int? RegisteredById { get; set; }
