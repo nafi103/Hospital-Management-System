@@ -97,9 +97,9 @@ namespace HospitalManagementSystem.Tests.Fixtures
                 DateOfBirth = new DateTime(1985, 5, 20, 0, 0, 0, DateTimeKind.Utc),
                 Gender = "Male",
                 BloodGroup = "O+",
-                ContactInfo = 1712345678,
+                ContactInfo = "+8801712345678",
                 EmergencyContactName = "Jane Doe",
-                EmergencyContactPhone = 1798765432,
+                EmergencyContactPhone = "+8801798765432",
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };
@@ -116,7 +116,7 @@ namespace HospitalManagementSystem.Tests.Fixtures
                 Gender = "Female",
                 BloodGroup = "B+",
                 EmergencyContactName = "Mother Mary",
-                EmergencyContactPhone = 1798765433,
+                EmergencyContactPhone = "+8801798765433",
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };

@@ -16,12 +16,14 @@ namespace HospitalManagementSystem.Models
         public DbSet<Admission> Admissions { get; set; }
         public DbSet<Appointment> Appointments { get; set; }
         public DbSet<Operation> Operations { get; set; }
+        public DbSet<OperatingTheatre> OperatingTheatres { get; set; }
         public DbSet<Medicine> Medicines { get; set; }
         public DbSet<Prescription> Prescriptions { get; set; }
         public DbSet<PrescriptionItem> PrescriptionItems { get; set; }
         public DbSet<Bill> Bills { get; set; }
         public DbSet<BillItem> BillItems { get; set; }
         public DbSet<PaymentTransaction> PaymentTransactions { get; set; }
+        public DbSet<PaymentIntent> PaymentIntents { get; set; }
         public DbSet<PatientVital> PatientVitals { get; set; }
         public DbSet<MedicalRecord> MedicalRecords { get; set; }
         public DbSet<PatientAllergy> PatientAllergies { get; set; }
@@ -153,12 +155,45 @@ namespace HospitalManagementSystem.Models
 
             // Filtered unique index: prevents concurrent INSERT collisions and double-booking for the same doctor and slot.
             // PostgreSQL xmin only guards concurrent UPDATE/DELETE on existing rows; brand-new concurrent bookings
-            // execute simultaneous INSERTs. Filtering on Status <> 2 (Cancelled) allows re-booking cancelled slots.
+            // execute simultaneous INSERTs. Filtering on Status NOT IN (1, 2) allows re-booking Completed or Cancelled slots.
             modelBuilder.Entity<Appointment>()
                 .HasIndex(a => new { a.DoctorId, a.AppointmentDatetime })
                 .HasDatabaseName("ix_appointments_doctor_slot_active")
                 .IsUnique()
-                .HasFilter("\"Status\" <> 2");
+                .HasFilter("\"Status\" NOT IN (1, 2)");
+
+            // Enforce single active inpatient admission per patient, single active occupant per bed,
+            // and single active bed per admission to eliminate TOCTOU races and leaked beds.
+            modelBuilder.Entity<Admission>()
+                .HasIndex(a => a.PatientId)
+                .HasDatabaseName("ix_admissions_patient_active")
+                .IsUnique()
+                .HasFilter("\"DischargeDate\" IS NULL");
+
+            modelBuilder.Entity<BedTransfer>()
+                .HasIndex(bt => bt.BedId)
+                .HasDatabaseName("ix_bed_transfers_bed_active")
+                .IsUnique()
+                .HasFilter("\"EndDate\" IS NULL");
+
+            modelBuilder.Entity<BedTransfer>()
+                .HasIndex(bt => bt.AdmissionId)
+                .HasDatabaseName("ix_bed_transfers_admission_active")
+                .IsUnique()
+                .HasFilter("\"EndDate\" IS NULL");
+
+            modelBuilder.Entity<MedicineBatch>()
+                .Property(mb => mb.Version)
+                .IsRowVersion();
+
+            modelBuilder.Entity<MedicineBatch>()
+                .HasIndex(mb => new { mb.MedicineId, mb.BatchNumber })
+                .HasDatabaseName("ix_medicine_batches_medicine_batch_number")
+                .IsUnique();
+
+            modelBuilder.Entity<Prescription>()
+                .Property(p => p.Version)
+                .IsRowVersion();
 
             modelBuilder.Entity<BedTransfer>()
                 .HasOne(bt => bt.Bed)
@@ -173,6 +208,78 @@ namespace HospitalManagementSystem.Models
                 .WithMany()
                 .HasForeignKey(o => o.SurgeonId)
                 .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Operation>()
+                .HasOne(o => o.OperatingTheatre)
+                .WithMany()
+                .HasForeignKey(o => o.OperatingTheatreId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Operation>()
+                .HasOne(o => o.Admission)
+                .WithMany()
+                .HasForeignKey(o => o.AdmissionId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Operation>()
+                .HasOne(o => o.ReservedRecoveryBed)
+                .WithMany()
+                .HasForeignKey(o => o.ReservedRecoveryBedId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<Operation>().ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_operations_procedure_fee_nonneg", "\"ProcedureFee\" >= 0");
+                t.HasCheckConstraint("ck_operations_time_order", "\"EndTime\" IS NULL OR \"EndTime\" > \"OperationDatetime\"");
+            });
+
+            modelBuilder.Entity<PaymentIntent>()
+                .HasOne(pi => pi.Bill)
+                .WithMany()
+                .HasForeignKey(pi => pi.BillId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PaymentIntent>()
+                .HasOne(pi => pi.InitiatedByUser)
+                .WithMany()
+                .HasForeignKey(pi => pi.InitiatedByUserId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PaymentIntent>().ToTable(t =>
+                t.HasCheckConstraint("ck_payment_intents_amount_pos", "\"ExpectedAmount\" > 0"));
+
+            modelBuilder.Entity<BillItem>()
+                .HasOne(bi => bi.Prescription)
+                .WithMany()
+                .HasForeignKey(bi => bi.PrescriptionId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<BillItem>()
+                .HasOne(bi => bi.Operation)
+                .WithMany()
+                .HasForeignKey(bi => bi.OperationId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<BillItem>()
+                .HasOne(bi => bi.BedTransfer)
+                .WithMany()
+                .HasForeignKey(bi => bi.BedTransferId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<BillItem>()
+                .HasIndex(bi => bi.PrescriptionId)
+                .HasDatabaseName("ix_bill_items_prescription_id")
+                .IsUnique()
+                .HasFilter("\"PrescriptionId\" IS NOT NULL");
+
+            modelBuilder.Entity<BillItem>()
+                .HasIndex(bi => bi.OperationId)
+                .HasDatabaseName("ix_bill_items_operation_id")
+                .IsUnique()
+                .HasFilter("\"OperationId\" IS NOT NULL");
+
+            modelBuilder.Entity<BillItem>().ToTable(t =>
+                t.HasCheckConstraint("ck_bill_items_date_order", "\"BilledFromDate\" IS NULL OR \"BilledToDate\" IS NULL OR \"BilledToDate\" >= \"BilledFromDate\""));
 
             modelBuilder.Entity<Prescription>()
                 .HasOne(p => p.Doctor)
@@ -221,17 +328,60 @@ namespace HospitalManagementSystem.Models
                 .IsUnique()
                 .HasFilter("\"TransactionId\" IS NOT NULL");
 
+            // Guarantees no two transactions share the same PreviousHash (prevents concurrent hash-chain forks)
+            modelBuilder.Entity<PaymentTransaction>()
+                .HasIndex(pt => pt.PreviousHash)
+                .HasDatabaseName("ix_payment_transactions_previous_hash")
+                .IsUnique()
+                .HasFilter("\"PreviousHash\" IS NOT NULL");
+
+            // Consistent decimal precision across monetary, vital, and dosage columns
+            modelBuilder.Entity<Bed>().Property(b => b.DailyRate).HasPrecision(18, 2);
+            modelBuilder.Entity<Bill>().Property(b => b.SubtotalAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<Bill>().Property(b => b.DiscountAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<Bill>().Property(b => b.NetTotal).HasPrecision(18, 2);
+            modelBuilder.Entity<Bill>().Property(b => b.PaidAmount).HasPrecision(18, 2);
+            modelBuilder.Entity<BillItem>().Property(bi => bi.Amount).HasPrecision(18, 2);
+            modelBuilder.Entity<Medicine>().Property(m => m.UnitPrice).HasPrecision(18, 2);
+            modelBuilder.Entity<PrescriptionItem>().Property(pi => pi.UnitPrice).HasPrecision(18, 2);
+            modelBuilder.Entity<PrescriptionItem>().Property(pi => pi.DoseMorning).HasPrecision(6, 2);
+            modelBuilder.Entity<PrescriptionItem>().Property(pi => pi.DoseAfternoon).HasPrecision(6, 2);
+            modelBuilder.Entity<PrescriptionItem>().Property(pi => pi.DoseEvening).HasPrecision(6, 2);
+            modelBuilder.Entity<PatientVital>().Property(v => v.BloodSugar).HasPrecision(6, 2);
+            modelBuilder.Entity<PatientVital>().Property(v => v.Spo2).HasPrecision(6, 2);
+            modelBuilder.Entity<PatientVital>().Property(v => v.Temperature).HasPrecision(6, 2);
+            modelBuilder.Entity<PatientVital>().Property(v => v.WeightKg).HasPrecision(6, 2);
+
+            // Store JSON payloads as native PostgreSQL jsonb for validation & indexing
+            modelBuilder.Entity<AiSuggestion>().Property(s => s.PayloadJson).HasColumnType("jsonb");
+            modelBuilder.Entity<AiSuggestion>().Property(s => s.EditedPayloadJson).HasColumnType("jsonb");
+            modelBuilder.Entity<AiSuggestion>().Property(s => s.SourceRecordIds).HasColumnType("jsonb");
+            modelBuilder.Entity<Prescription>().Property(p => p.SafetyWarningsJson).HasColumnType("jsonb");
+
+            // Missing operational composite/partial indexes
+            modelBuilder.Entity<Prescription>()
+                .HasIndex(p => new { p.PatientId, p.Status, p.IsBilled })
+                .HasDatabaseName("ix_prescriptions_patient_status_billed");
+
+            modelBuilder.Entity<Bill>()
+                .HasIndex(b => new { b.PatientId, b.Status })
+                .HasDatabaseName("ix_bills_patient_status");
+
+            modelBuilder.Entity<Operation>()
+                .HasIndex(o => new { o.SurgeonId, o.OperationDatetime })
+                .HasDatabaseName("ix_operations_surgeon_active")
+                .HasFilter("\"Status\" <> 3");
+
+            modelBuilder.Entity<AiSuggestion>()
+                .HasIndex(s => new { s.PatientId, s.SuggestionType, s.CreatedAt })
+                .HasDatabaseName("ix_ai_suggestions_patient_type_created")
+                .IsDescending(false, false, true);
+
             modelBuilder.Entity<PatientVital>()
                 .HasOne(v => v.RecordedBy)
                 .WithMany()
                 .HasForeignKey(v => v.RecordedById)
                 .OnDelete(DeleteBehavior.Restrict);
-
-#pragma warning disable CS0618 // RespiratoryDistress is obsolete but still mapped for existing records.
-            modelBuilder.Entity<PatientVital>()
-                .Property(v => v.RespiratoryDistress)
-                .HasDefaultValue(false);
-#pragma warning restore CS0618
 
             modelBuilder.Entity<MedicalRecord>()
                 .HasOne(r => r.Doctor)
@@ -348,6 +498,14 @@ namespace HospitalManagementSystem.Models
                 new Bed { Id = 1, BedNumber = "ICU-01", Category = BedCategory.ICU, DailyRate = 5000, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
                 new Bed { Id = 2, BedNumber = "WD-101", Category = BedCategory.GeneralWard, DailyRate = 1000, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
                 new Bed { Id = 3, BedNumber = "CABIN-05", Category = BedCategory.Cabin, DailyRate = 3500, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) }
+            );
+
+            modelBuilder.Entity<OperatingTheatre>().HasData(
+                new OperatingTheatre { Id = 1, Code = "OT-1", Name = "OT-1 (General Surgery)", IsActive = true, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
+                new OperatingTheatre { Id = 2, Code = "OT-2", Name = "OT-2 (Orthopedic & Trauma)", IsActive = true, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
+                new OperatingTheatre { Id = 3, Code = "OT-3", Name = "OT-3 (Laparoscopic / Day Care)", IsActive = true, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
+                new OperatingTheatre { Id = 4, Code = "OT-CARDIAC", Name = "Cardiac OT", IsActive = true, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) },
+                new OperatingTheatre { Id = 5, Code = "OT-NEURO", Name = "Neuro OT", IsActive = true, CreatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc), UpdatedAt = new System.DateTime(2024, 1, 1, 0, 0, 0, System.DateTimeKind.Utc) }
             );
 
             modelBuilder.Entity<Medicine>().HasData(

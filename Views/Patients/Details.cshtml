@@ -52,7 +52,7 @@
             <ul class="list-group list-group-flush text-start mt-3">
                 <li class="list-group-item px-0 py-3 d-flex justify-content-between">
                     <span class="text-muted"><i class="bi bi-telephone me-2"></i>Contact</span>
-                    <span class="fw-medium">+880@(Model.ContactInfo ?? Model.EmergencyContactPhone)</span>
+                    <span class="fw-medium">@(Model.ContactInfo ?? Model.EmergencyContactPhone)</span>
                 </li>
                 <li class="list-group-item px-0 py-3 d-flex justify-content-between">
                     <span class="text-muted"><i class="bi bi-calendar me-2"></i>Date of Birth</span>
@@ -99,7 +99,7 @@
                     </div>
                     <div class="col-md-6">
                         <p class="text-muted mb-1">Phone</p>
-                        <p class="fs-5 fw-medium">+880@Model.EmergencyContactPhone</p>
+                        <p class="fs-5 fw-medium">@Model.EmergencyContactPhone</p>
                     </div>
                     @if (Model.RegisteredBy != null)
                     {

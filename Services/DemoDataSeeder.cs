@@ -209,9 +209,9 @@ namespace HospitalManagementSystem.Services
             public int AgeYears;
             public required string Gender;
             public required string BloodGroup;
-            public long Phone;
+            public string? Phone;
             public string? EmergencyContactName;
-            public long EmergencyContactPhone;
+            public string? EmergencyContactPhone;
             public bool IssuePortalLogin;
         }
 
@@ -219,18 +219,18 @@ namespace HospitalManagementSystem.Services
         {
             var specs = new List<PatientSpec>
             {
-                new() { Key = "rahim",   FullName = "Rahim Uddin",     AgeYears = 45, Gender = "Male",   BloodGroup = "B+",  Phone = 1711000001, EmergencyContactName = "Salma Uddin",    EmergencyContactPhone = 1711000002, IssuePortalLogin = true },
-                new() { Key = "fatema",  FullName = "Fatema Begum",    AgeYears = 38, Gender = "Female", BloodGroup = "O+",  Phone = 1811000003, EmergencyContactName = "Jamal Begum",     EmergencyContactPhone = 1811000004, IssuePortalLogin = true },
-                new() { Key = "karim",   FullName = "Karim Sheikh",    AgeYears = 60, Gender = "Male",   BloodGroup = "A+",  Phone = 1911000005, EmergencyContactName = "Anwar Sheikh",    EmergencyContactPhone = 1911000006, IssuePortalLogin = true },
-                new() { Key = "nasrin",  FullName = "Nasrin Akter",    AgeYears = 29, Gender = "Female", BloodGroup = "AB+", Phone = 1311000007, EmergencyContactName = "Habib Akter",     EmergencyContactPhone = 1311000008, IssuePortalLogin = true },
-                new() { Key = "jashim",  FullName = "Jashim Molla",    AgeYears = 52, Gender = "Male",   BloodGroup = "O-",  Phone = 1411000009, EmergencyContactName = "Rina Molla",      EmergencyContactPhone = 1411000010, IssuePortalLogin = false },
-                new() { Key = "shirin",  FullName = "Shirin Sultana",  AgeYears = 34, Gender = "Female", BloodGroup = "B-",  Phone = 1511000011, EmergencyContactName = "Kabir Sultan",    EmergencyContactPhone = 1511000012, IssuePortalLogin = false },
-                new() { Key = "abdul",   FullName = "Abdul Kader",     AgeYears = 70, Gender = "Male",   BloodGroup = "A-",  Phone = 1611000013, EmergencyContactName = "Momtaz Kader",    EmergencyContactPhone = 1611000014, IssuePortalLogin = true },
-                new() { Key = "rupa",    FullName = "Rupa Chakma",     AgeYears = 41, Gender = "Female", BloodGroup = "O+",  Phone = 1711000015, EmergencyContactName = "Biplob Chakma",   EmergencyContactPhone = 1711000016, IssuePortalLogin = true },
-                new() { Key = "mizan",   FullName = "Mizanur Rahman",  AgeYears = 55, Gender = "Male",   BloodGroup = "B+",  Phone = 1811000017, EmergencyContactName = "Runa Rahman",     EmergencyContactPhone = 1811000018, IssuePortalLogin = false },
-                new() { Key = "taslima", FullName = "Taslima Khatun",  AgeYears = 26, Gender = "Female", BloodGroup = "A+",  Phone = 1911000019, EmergencyContactName = "Selim Khatun",    EmergencyContactPhone = 1911000020, IssuePortalLogin = false },
-                new() { Key = "baby1",   IsChild = true, AgeYears = 1, Gender = "Male",   BloodGroup = "O+", Phone = 0, EmergencyContactName = "Nasima Begum", EmergencyContactPhone = 1311000021, IssuePortalLogin = false },
-                new() { Key = "baby2",   IsChild = true, AgeYears = 2, Gender = "Female", BloodGroup = "A+", Phone = 0, EmergencyContactName = "Salma Khatun", EmergencyContactPhone = 1411000022, IssuePortalLogin = false },
+                new() { Key = "rahim",   FullName = "Rahim Uddin",     AgeYears = 45, Gender = "Male",   BloodGroup = "B+",  Phone = "+8801711000001", EmergencyContactName = "Salma Uddin",    EmergencyContactPhone = "+8801711000002", IssuePortalLogin = true },
+                new() { Key = "fatema",  FullName = "Fatema Begum",    AgeYears = 38, Gender = "Female", BloodGroup = "O+",  Phone = "+8801811000003", EmergencyContactName = "Jamal Begum",     EmergencyContactPhone = "+8801811000004", IssuePortalLogin = true },
+                new() { Key = "karim",   FullName = "Karim Sheikh",    AgeYears = 60, Gender = "Male",   BloodGroup = "A+",  Phone = "+8801911000005", EmergencyContactName = "Anwar Sheikh",    EmergencyContactPhone = "+8801911000006", IssuePortalLogin = true },
+                new() { Key = "nasrin",  FullName = "Nasrin Akter",    AgeYears = 29, Gender = "Female", BloodGroup = "AB+", Phone = "+8801311000007", EmergencyContactName = "Habib Akter",     EmergencyContactPhone = "+8801311000008", IssuePortalLogin = true },
+                new() { Key = "jashim",  FullName = "Jashim Molla",    AgeYears = 52, Gender = "Male",   BloodGroup = "O-",  Phone = "+8801411000009", EmergencyContactName = "Rina Molla",      EmergencyContactPhone = "+8801411000010", IssuePortalLogin = false },
+                new() { Key = "shirin",  FullName = "Shirin Sultana",  AgeYears = 34, Gender = "Female", BloodGroup = "B-",  Phone = "+8801511000011", EmergencyContactName = "Kabir Sultan",    EmergencyContactPhone = "+8801511000012", IssuePortalLogin = false },
+                new() { Key = "abdul",   FullName = "Abdul Kader",     AgeYears = 70, Gender = "Male",   BloodGroup = "A-",  Phone = "+8801611000013", EmergencyContactName = "Momtaz Kader",    EmergencyContactPhone = "+8801611000014", IssuePortalLogin = true },
+                new() { Key = "rupa",    FullName = "Rupa Chakma",     AgeYears = 41, Gender = "Female", BloodGroup = "O+",  Phone = "+8801711000015", EmergencyContactName = "Biplob Chakma",   EmergencyContactPhone = "+8801711000016", IssuePortalLogin = true },
+                new() { Key = "mizan",   FullName = "Mizanur Rahman",  AgeYears = 55, Gender = "Male",   BloodGroup = "B+",  Phone = "+8801811000017", EmergencyContactName = "Runa Rahman",     EmergencyContactPhone = "+8801811000018", IssuePortalLogin = false },
+                new() { Key = "taslima", FullName = "Taslima Khatun",  AgeYears = 26, Gender = "Female", BloodGroup = "A+",  Phone = "+8801911000019", EmergencyContactName = "Selim Khatun",    EmergencyContactPhone = "+8801911000020", IssuePortalLogin = false },
+                new() { Key = "baby1",   IsChild = true, AgeYears = 1, Gender = "Male",   BloodGroup = "O+", Phone = null, EmergencyContactName = "Nasima Begum", EmergencyContactPhone = "+8801311000021", IssuePortalLogin = false },
+                new() { Key = "baby2",   IsChild = true, AgeYears = 2, Gender = "Female", BloodGroup = "A+", Phone = null, EmergencyContactName = "Salma Khatun", EmergencyContactPhone = "+8801411000022", IssuePortalLogin = false },
             };
 
             var now = DateTime.UtcNow;
@@ -634,14 +634,14 @@ namespace HospitalManagementSystem.Services
         {
             var specs = new List<AppointmentSpec>
             {
-                new("nasrin",  1, AppointmentStatus.Scheduled,     10, "Follow-up for allergy symptoms"),
-                new("jashim",  1, AppointmentStatus.Scheduled,     25, "Persistent cough"),
-                new("rahim",   1, AppointmentStatus.InConsultation, 8, "Fever follow-up"),
+                new("jashim",  1, AppointmentStatus.Scheduled,     40, "Persistent cough"),
+                new("nasrin",  1, AppointmentStatus.Scheduled,     25, "Follow-up for allergy symptoms"),
+                new("rahim",   1, AppointmentStatus.InConsultation, 10, "Fever follow-up"),
                 new("shirin",  1, AppointmentStatus.Completed,    180, "Fever check-up"),
 
-                new("taslima", 2, AppointmentStatus.Scheduled,     15, "Skin rash follow-up"),
-                new("baby2",   2, AppointmentStatus.Scheduled,     30, "Fever check"),
-                new("abdul",   2, AppointmentStatus.InConsultation, 6, "GERD follow-up"),
+                new("baby2",   2, AppointmentStatus.Scheduled,     40, "Fever check"),
+                new("taslima", 2, AppointmentStatus.Scheduled,     25, "Skin rash follow-up"),
+                new("abdul",   2, AppointmentStatus.InConsultation, 10, "GERD follow-up"),
                 new("rupa",    2, AppointmentStatus.Completed,    150, "Throat infection review"),
             };
 

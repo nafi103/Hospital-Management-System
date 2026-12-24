@@ -30,7 +30,7 @@ namespace HospitalManagementSystem.Controllers
                 var lowerSearch = searchString.ToLower();
                 patients = patients.Where(s => (s.FullName != null && s.FullName.ToLower().Contains(lowerSearch))
                                        || s.Uhid.ToLower().Contains(lowerSearch)
-                                       || s.ContactInfo.ToString().Contains(lowerSearch));
+                                       || (s.ContactInfo != null && s.ContactInfo.Contains(lowerSearch)));
             }
 
             return View(await patients.OrderByDescending(p => p.CreatedAt).ToListAsync());
@@ -48,7 +48,7 @@ namespace HospitalManagementSystem.Controllers
                 query = query.Where(p => 
                     p.Uhid.ToLower().Contains(qLower) || 
                     (p.FullName != null && p.FullName.ToLower().Contains(qLower)) || 
-                    p.ContactInfo.ToString().Contains(qLower) ||
+                    (p.ContactInfo != null && p.ContactInfo.Contains(qLower)) ||
                     (p.IsChild && p.EmergencyContactName != null && p.EmergencyContactName.ToLower().Contains(qLower)));
             }
 
@@ -152,10 +152,10 @@ namespace HospitalManagementSystem.Controllers
                             patient.EmergencyContactName = guardian.FullName;
                             ModelState.Remove("EmergencyContactName");
                         }
-                        if (!patient.EmergencyContactPhone.HasValue)
+                        if (string.IsNullOrWhiteSpace(patient.EmergencyContactPhone))
                         {
                             patient.EmergencyContactPhone = guardian.ContactInfo ?? guardian.EmergencyContactPhone;
-                            if (patient.EmergencyContactPhone.HasValue)
+                            if (!string.IsNullOrWhiteSpace(patient.EmergencyContactPhone))
                             {
                                 ModelState.Remove("EmergencyContactPhone");
                             }
@@ -164,18 +164,18 @@ namespace HospitalManagementSystem.Controllers
                 }
 
                 if (string.IsNullOrWhiteSpace(patient.EmergencyContactName)) ModelState.AddModelError("EmergencyContactName", "Guardian Name is required for minors.");
-                if (!patient.EmergencyContactPhone.HasValue) ModelState.AddModelError("EmergencyContactPhone", "Guardian Phone is required for minors.");
+                if (string.IsNullOrWhiteSpace(patient.EmergencyContactPhone)) ModelState.AddModelError("EmergencyContactPhone", "Guardian Phone is required for minors.");
                 
                 // Name and personal contact info are optional for a child
                 if (string.IsNullOrWhiteSpace(patient.FullName)) ModelState.Remove("FullName");
-                if (!patient.ContactInfo.HasValue) ModelState.Remove("ContactInfo"); 
+                if (string.IsNullOrWhiteSpace(patient.ContactInfo)) ModelState.Remove("ContactInfo"); 
             }
             else
             {
                 if (string.IsNullOrWhiteSpace(patient.FullName)) ModelState.AddModelError("FullName", "Patient Name is required for adults.");
                 if (string.IsNullOrWhiteSpace(patient.EmergencyContactName)) ModelState.AddModelError("EmergencyContactName", "Emergency Contact Name is required.");
-                if (!patient.EmergencyContactPhone.HasValue) ModelState.AddModelError("EmergencyContactPhone", "Emergency Contact Phone is required.");
-                if (!patient.ContactInfo.HasValue) ModelState.AddModelError("ContactInfo", "Phone Number is required for adults.");
+                if (string.IsNullOrWhiteSpace(patient.EmergencyContactPhone)) ModelState.AddModelError("EmergencyContactPhone", "Emergency Contact Phone is required.");
+                if (string.IsNullOrWhiteSpace(patient.ContactInfo)) ModelState.AddModelError("ContactInfo", "Phone Number is required for adults.");
             }
 
             if (ModelState.IsValid)
@@ -320,7 +320,6 @@ namespace HospitalManagementSystem.Controllers
             patient.CreatedAt = trackedPatient.CreatedAt;
             patient.UserId = trackedPatient.UserId;
             patient.RegisteredById = trackedPatient.RegisteredById;
-            patient.MedicalHistoryJson = trackedPatient.MedicalHistoryJson;
 
             ModelState.Remove("Admissions");
             ModelState.Remove("Uhid");
@@ -353,11 +352,11 @@ namespace HospitalManagementSystem.Controllers
                 }
 
                 if (string.IsNullOrWhiteSpace(patient.EmergencyContactName)) ModelState.AddModelError("EmergencyContactName", "Guardian Name is required for minors.");
-                if (!patient.EmergencyContactPhone.HasValue) ModelState.AddModelError("EmergencyContactPhone", "Guardian Phone is required for minors.");
+                if (string.IsNullOrWhiteSpace(patient.EmergencyContactPhone)) ModelState.AddModelError("EmergencyContactPhone", "Guardian Phone is required for minors.");
                 
                 // Name and personal contact info are optional for a child
                 if (string.IsNullOrWhiteSpace(patient.FullName)) ModelState.Remove("FullName");
-                if (!patient.ContactInfo.HasValue) ModelState.Remove("ContactInfo"); 
+                if (string.IsNullOrWhiteSpace(patient.ContactInfo)) ModelState.Remove("ContactInfo"); 
             }
             else
             {
@@ -366,8 +365,8 @@ namespace HospitalManagementSystem.Controllers
 
                 if (string.IsNullOrWhiteSpace(patient.FullName)) ModelState.AddModelError("FullName", "Patient Name is required for adults.");
                 if (string.IsNullOrWhiteSpace(patient.EmergencyContactName)) ModelState.AddModelError("EmergencyContactName", "Emergency Contact Name is required.");
-                if (!patient.EmergencyContactPhone.HasValue) ModelState.AddModelError("EmergencyContactPhone", "Emergency Contact Phone is required.");
-                if (!patient.ContactInfo.HasValue) ModelState.AddModelError("ContactInfo", "Phone Number is required for adults.");
+                if (string.IsNullOrWhiteSpace(patient.EmergencyContactPhone)) ModelState.AddModelError("EmergencyContactPhone", "Emergency Contact Phone is required.");
+                if (string.IsNullOrWhiteSpace(patient.ContactInfo)) ModelState.AddModelError("ContactInfo", "Phone Number is required for adults.");
             }
 
             if (ModelState.IsValid)

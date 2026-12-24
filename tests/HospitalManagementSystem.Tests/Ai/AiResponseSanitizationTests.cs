@@ -192,7 +192,7 @@ namespace HospitalManagementSystem.Tests.Ai
                 FullName = "Rahim Uddin",
                 Uhid = "PT-8899",
                 EmergencyContactName = "Fatema Begum",
-                EmergencyContactPhone = 1712345678
+                EmergencyContactPhone = "+8801712345678"
             };
 
             var input = "Patient Rahim Uddin presented with cough. Emergency contact Fatema Begum was called at 01712345678.";

@@ -55,7 +55,7 @@
                                 @if(item.IsChild) { <span class="badge bg-info ms-1 px-2 py-1" style="font-size: 0.65rem;">Minor</span> }
                                 <div class="small text-muted fw-normal">@item.Gender, @(DateTime.Now.Year - item.DateOfBirth.Year) yrs</div>
                             </td>
-                            <td>+880@(item.ContactInfo ?? item.EmergencyContactPhone)</td>
+                            <td>@(item.ContactInfo ?? item.EmergencyContactPhone)</td>
                             <td>
                                 <span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle">@item.BloodGroup</span>
                             </td>

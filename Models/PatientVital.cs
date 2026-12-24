@@ -41,9 +41,6 @@ namespace HospitalManagementSystem.Models
         [Range(30.0, 45.0, ErrorMessage = "Temperature must be between 30.0°C and 45.0°C.")]
         public decimal Temperature { get; set; }
 
-        [Obsolete("Superseded by RespiratoryRate + OnSupplementalOxygen. Retained for existing records; do not write new values.")]
-        public bool RespiratoryDistress { get; set; }
-
         [Range(0.5, 50.0, ErrorMessage = "Blood Sugar must be between 0.5 and 50.0 mmol/L.")]
         public decimal? BloodSugar { get; set; }
 

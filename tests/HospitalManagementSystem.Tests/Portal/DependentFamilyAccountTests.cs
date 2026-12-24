@@ -25,9 +25,9 @@ namespace HospitalManagementSystem.Tests.Portal
             // Configure Family A: Parent A (Id: 100), Child A (Id: 101, linked as "Father")
             var parentA = await context.Patients.FindAsync(100);
             parentA!.UserId = 1000;
-            parentA.ContactInfo = 1712345678;
+            parentA.ContactInfo = "+8801712345678";
             parentA.EmergencyContactName = "Jane Doe";
-            parentA.EmergencyContactPhone = 1798765432;
+            parentA.EmergencyContactPhone = "+8801798765432";
 
             var childA = await context.Patients.FindAsync(101);
             childA!.GuardianPatientId = 100;
@@ -43,9 +43,9 @@ namespace HospitalManagementSystem.Tests.Portal
                 DateOfBirth = new DateTime(1988, 3, 10, 0, 0, 0, DateTimeKind.Utc),
                 Gender = "Female",
                 BloodGroup = "A+",
-                ContactInfo = 1711111111,
+                ContactInfo = "+8801711111111",
                 EmergencyContactName = "Spouse B",
-                EmergencyContactPhone = 1722222222,
+                EmergencyContactPhone = "+8801722222222",
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };
@@ -62,7 +62,7 @@ namespace HospitalManagementSystem.Tests.Portal
                 Gender = "Male",
                 BloodGroup = "A+",
                 EmergencyContactName = "Parent B",
-                EmergencyContactPhone = 1711111111,
+                EmergencyContactPhone = "+8801711111111",
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
             };
@@ -206,7 +206,7 @@ namespace HospitalManagementSystem.Tests.Portal
                 DateOfBirth = DateTime.UtcNow.AddYears(-1),
                 Gender = "Male",
                 EmergencyContactName = "Guardian Name",
-                EmergencyContactPhone = 1700000000
+                EmergencyContactPhone = "+8801700000000"
             };
 
             // Act: Receptionist enters invalid guardian UHID

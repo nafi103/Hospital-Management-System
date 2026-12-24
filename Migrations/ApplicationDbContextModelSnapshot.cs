@@ -54,7 +54,10 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("CreatedAt");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_admissions_patient_active")
+                        .HasFilter("\"DischargeDate\" IS NULL");
 
                     b.ToTable("Admissions");
                 });
@@ -118,7 +121,7 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<string>("EditedPayloadJson")
-                        .HasColumnType("text");
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("InputTokens")
                         .HasColumnType("integer");
@@ -138,7 +141,7 @@ namespace Hospital_Management_System.Migrations
 
                     b.Property<string>("PayloadJson")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasColumnType("jsonb");
 
                     b.Property<string>("PromptVersion")
                         .IsRequired()
@@ -152,7 +155,7 @@ namespace Hospital_Management_System.Migrations
 
                     b.Property<string>("SourceRecordIds")
                         .IsRequired()
-                        .HasColumnType("text");
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("SuggestionType")
                         .HasColumnType("integer");
@@ -170,6 +173,10 @@ namespace Hospital_Management_System.Migrations
                     b.HasIndex("PatientId");
 
                     b.HasIndex("ReviewedById");
+
+                    b.HasIndex("PatientId", "SuggestionType", "CreatedAt")
+                        .IsDescending(false, false, true)
+                        .HasDatabaseName("ix_ai_suggestions_patient_type_created");
 
                     b.ToTable("AiSuggestions");
                 });
@@ -224,7 +231,7 @@ namespace Hospital_Management_System.Migrations
                     b.HasIndex("DoctorId", "AppointmentDatetime")
                         .IsUnique()
                         .HasDatabaseName("ix_appointments_doctor_slot_active")
-                        .HasFilter("\"Status\" <> 2");
+                        .HasFilter("\"Status\" NOT IN (1, 2)");
 
                     b.ToTable("Appointments", t =>
                         {
@@ -251,7 +258,8 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<decimal>("DailyRate")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -317,9 +325,15 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("AdmissionId");
+                    b.HasIndex("AdmissionId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bed_transfers_admission_active")
+                        .HasFilter("\"EndDate\" IS NULL");
 
-                    b.HasIndex("BedId");
+                    b.HasIndex("BedId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bed_transfers_bed_active")
+                        .HasFilter("\"EndDate\" IS NULL");
 
                     b.ToTable("BedTransfers", t =>
                         {
@@ -342,16 +356,19 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("timestamp with time zone");
 
                     b.Property<decimal>("DiscountAmount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<int?>("DiscountApprovedById")
                         .HasColumnType("integer");
 
                     b.Property<decimal>("NetTotal")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<decimal>("PaidAmount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<int>("PatientId")
                         .HasColumnType("integer");
@@ -360,7 +377,8 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("integer");
 
                     b.Property<decimal>("SubtotalAmount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -379,7 +397,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("DiscountApprovedById");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "Status")
+                        .HasDatabaseName("ix_bills_patient_status");
 
                     b.ToTable("Bills", t =>
                         {
@@ -398,10 +417,20 @@ namespace Hospital_Management_System.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("Amount")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
+
+                    b.Property<int?>("BedTransferId")
+                        .HasColumnType("integer");
 
                     b.Property<int>("BillId")
                         .HasColumnType("integer");
+
+                    b.Property<DateTime?>("BilledFromDate")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("BilledToDate")
+                        .HasColumnType("timestamp with time zone");
 
                     b.Property<int>("Department")
                         .HasColumnType("integer");
@@ -410,13 +439,33 @@ namespace Hospital_Management_System.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<int?>("OperationId")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PrescriptionId")
+                        .HasColumnType("integer");
+
                     b.HasKey("Id");
 
+                    b.HasIndex("BedTransferId");
+
                     b.HasIndex("BillId");
+
+                    b.HasIndex("OperationId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bill_items_operation_id")
+                        .HasFilter("\"OperationId\" IS NOT NULL");
+
+                    b.HasIndex("PrescriptionId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_bill_items_prescription_id")
+                        .HasFilter("\"PrescriptionId\" IS NOT NULL");
 
                     b.ToTable("BillItems", t =>
                         {
                             t.HasCheckConstraint("ck_bill_items_amount_pos", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("ck_bill_items_date_order", "\"BilledFromDate\" IS NULL OR \"BilledToDate\" IS NULL OR \"BilledToDate\" >= \"BilledFromDate\"");
                         });
                 });
 
@@ -505,7 +554,8 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("character varying(100)");
 
                     b.Property<decimal>("UnitPrice")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -639,9 +689,19 @@ namespace Hospital_Management_System.Migrations
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
+
                     b.HasKey("Id");
 
                     b.HasIndex("ExpiryDate");
+
+                    b.HasIndex("MedicineId", "BatchNumber")
+                        .IsUnique()
+                        .HasDatabaseName("ix_medicine_batches_medicine_batch_number");
 
                     b.HasIndex("MedicineId", "ExpiryDate");
 
@@ -653,6 +713,88 @@ namespace Hospital_Management_System.Migrations
                         });
                 });
 
+            modelBuilder.Entity("HospitalManagementSystem.Models.OperatingTheatre", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("character varying(30)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("OperatingTheatres");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Code = "OT-1",
+                            CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            Name = "OT-1 (General Surgery)",
+                            UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = 2,
+                            Code = "OT-2",
+                            CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            Name = "OT-2 (Orthopedic & Trauma)",
+                            UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = 3,
+                            Code = "OT-3",
+                            CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            Name = "OT-3 (Laparoscopic / Day Care)",
+                            UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = 4,
+                            Code = "OT-CARDIAC",
+                            CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            Name = "Cardiac OT",
+                            UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
+                        },
+                        new
+                        {
+                            Id = 5,
+                            Code = "OT-NEURO",
+                            CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
+                            IsActive = true,
+                            Name = "Neuro OT",
+                            UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
+                        });
+                });
+
             modelBuilder.Entity("HospitalManagementSystem.Models.Operation", b =>
                 {
                     b.Property<int>("Id")
@@ -661,8 +803,17 @@ namespace Hospital_Management_System.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("AdmissionId")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("EndTime")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int?>("OperatingTheatreId")
+                        .HasColumnType("integer");
 
                     b.Property<DateTime>("OperationDatetime")
                         .HasColumnType("timestamp with time zone");
@@ -678,6 +829,12 @@ namespace Hospital_Management_System.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal>("ProcedureFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("ReservedRecoveryBedId")
+                        .HasColumnType("integer");
+
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
@@ -689,13 +846,26 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("AdmissionId");
+
                     b.HasIndex("CreatedAt");
+
+                    b.HasIndex("OperatingTheatreId");
 
                     b.HasIndex("PatientId");
 
-                    b.HasIndex("SurgeonId");
+                    b.HasIndex("ReservedRecoveryBedId");
 
-                    b.ToTable("Operations");
+                    b.HasIndex("SurgeonId", "OperationDatetime")
+                        .HasDatabaseName("ix_operations_surgeon_active")
+                        .HasFilter("\"Status\" <> 3");
+
+                    b.ToTable("Operations", t =>
+                        {
+                            t.HasCheckConstraint("ck_operations_procedure_fee_nonneg", "\"ProcedureFee\" >= 0");
+
+                            t.HasCheckConstraint("ck_operations_time_order", "\"EndTime\" IS NULL OR \"EndTime\" > \"OperationDatetime\"");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Patient", b =>
@@ -713,8 +883,9 @@ namespace Hospital_Management_System.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
-                    b.Property<long?>("ContactInfo")
-                        .HasColumnType("bigint");
+                    b.Property<string>("ContactInfo")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
@@ -725,8 +896,9 @@ namespace Hospital_Management_System.Migrations
                     b.Property<string>("EmergencyContactName")
                         .HasColumnType("text");
 
-                    b.Property<long?>("EmergencyContactPhone")
-                        .HasColumnType("bigint");
+                    b.Property<string>("EmergencyContactPhone")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
 
                     b.Property<string>("FullName")
                         .HasColumnType("text");
@@ -747,10 +919,6 @@ namespace Hospital_Management_System.Migrations
 
                     b.Property<bool>("IsChild")
                         .HasColumnType("boolean");
-
-                    b.Property<string>("MedicalHistoryJson")
-                        .IsRequired()
-                        .HasColumnType("text");
 
                     b.Property<int?>("RegisteredById")
                         .HasColumnType("integer");
@@ -844,7 +1012,8 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("integer");
 
                     b.Property<decimal?>("BloodSugar")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<int>("Consciousness")
                         .HasColumnType("integer");
@@ -867,28 +1036,26 @@ namespace Hospital_Management_System.Migrations
                     b.Property<int>("RecordedById")
                         .HasColumnType("integer");
 
-                    b.Property<bool>("RespiratoryDistress")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("boolean")
-                        .HasDefaultValue(false);
-
                     b.Property<int>("RespiratoryRate")
                         .HasColumnType("integer");
 
                     b.Property<decimal>("Spo2")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<int>("SystolicBp")
                         .HasColumnType("integer");
 
                     b.Property<decimal>("Temperature")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<int?>("TriagePriority")
                         .HasColumnType("integer");
 
                     b.Property<decimal?>("WeightKg")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.HasKey("Id");
 
@@ -900,6 +1067,61 @@ namespace Hospital_Management_System.Migrations
                         .IsDescending(false, true);
 
                     b.ToTable("PatientVitals");
+                });
+
+            modelBuilder.Entity("HospitalManagementSystem.Models.PaymentIntent", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BillId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("CompletedTrxId")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Currency")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<decimal>("ExpectedAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("InitiatedByUserId")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("PaymentId")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InitiatedByUserId");
+
+                    b.HasIndex("PaymentId")
+                        .IsUnique();
+
+                    b.HasIndex("BillId", "Status");
+
+                    b.ToTable("PaymentIntents", t =>
+                        {
+                            t.HasCheckConstraint("ck_payment_intents_amount_pos", "\"ExpectedAmount\" > 0");
+                        });
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.PaymentTransaction", b =>
@@ -946,6 +1168,11 @@ namespace Hospital_Management_System.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("BillId");
+
+                    b.HasIndex("PreviousHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_payment_transactions_previous_hash")
+                        .HasFilter("\"PreviousHash\" IS NOT NULL");
 
                     b.HasIndex("ProcessedById");
 
@@ -1013,13 +1240,19 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("text");
 
                     b.Property<string>("SafetyWarningsJson")
-                        .HasColumnType("text");
+                        .HasColumnType("jsonb");
 
                     b.Property<int>("Status")
                         .HasColumnType("integer");
 
                     b.Property<DateTime>("UpdatedAt")
                         .HasColumnType("timestamp with time zone");
+
+                    b.Property<uint>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("xid")
+                        .HasColumnName("xmin");
 
                     b.HasKey("Id");
 
@@ -1033,7 +1266,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("DoctorId");
 
-                    b.HasIndex("PatientId");
+                    b.HasIndex("PatientId", "Status", "IsBilled")
+                        .HasDatabaseName("ix_prescriptions_patient_status_billed");
 
                     b.ToTable("Prescriptions");
                 });
@@ -1047,13 +1281,16 @@ namespace Hospital_Management_System.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("DoseAfternoon")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<decimal>("DoseEvening")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<decimal>("DoseMorning")
-                        .HasColumnType("numeric");
+                        .HasPrecision(6, 2)
+                        .HasColumnType("numeric(6,2)");
 
                     b.Property<int>("DoseUnit")
                         .HasColumnType("integer");
@@ -1077,7 +1314,8 @@ namespace Hospital_Management_System.Migrations
                         .HasColumnType("integer");
 
                     b.Property<decimal>("UnitPrice")
-                        .HasColumnType("numeric");
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)");
 
                     b.HasKey("Id");
 
@@ -1377,13 +1615,34 @@ namespace Hospital_Management_System.Migrations
 
             modelBuilder.Entity("HospitalManagementSystem.Models.BillItem", b =>
                 {
+                    b.HasOne("HospitalManagementSystem.Models.BedTransfer", "BedTransfer")
+                        .WithMany()
+                        .HasForeignKey("BedTransferId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HospitalManagementSystem.Models.Bill", "Bill")
                         .WithMany("BillItems")
                         .HasForeignKey("BillId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
+                    b.HasOne("HospitalManagementSystem.Models.Operation", "Operation")
+                        .WithMany()
+                        .HasForeignKey("OperationId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HospitalManagementSystem.Models.Prescription", "Prescription")
+                        .WithMany()
+                        .HasForeignKey("PrescriptionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("BedTransfer");
+
                     b.Navigation("Bill");
+
+                    b.Navigation("Operation");
+
+                    b.Navigation("Prescription");
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.MedicalRecord", b =>
@@ -1424,11 +1683,26 @@ namespace Hospital_Management_System.Migrations
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Operation", b =>
                 {
+                    b.HasOne("HospitalManagementSystem.Models.Admission", "Admission")
+                        .WithMany()
+                        .HasForeignKey("AdmissionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("HospitalManagementSystem.Models.OperatingTheatre", "OperatingTheatre")
+                        .WithMany()
+                        .HasForeignKey("OperatingTheatreId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("HospitalManagementSystem.Models.Patient", "Patient")
                         .WithMany()
                         .HasForeignKey("PatientId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("HospitalManagementSystem.Models.Bed", "ReservedRecoveryBed")
+                        .WithMany()
+                        .HasForeignKey("ReservedRecoveryBedId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("HospitalManagementSystem.Models.User", "Surgeon")
                         .WithMany()
@@ -1436,7 +1710,13 @@ namespace Hospital_Management_System.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.Navigation("Admission");
+
+                    b.Navigation("OperatingTheatre");
+
                     b.Navigation("Patient");
+
+                    b.Navigation("ReservedRecoveryBed");
 
                     b.Navigation("Surgeon");
                 });
@@ -1506,6 +1786,25 @@ namespace Hospital_Management_System.Migrations
                     b.Navigation("Patient");
 
                     b.Navigation("RecordedBy");
+                });
+
+            modelBuilder.Entity("HospitalManagementSystem.Models.PaymentIntent", b =>
+                {
+                    b.HasOne("HospitalManagementSystem.Models.Bill", "Bill")
+                        .WithMany()
+                        .HasForeignKey("BillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("HospitalManagementSystem.Models.User", "InitiatedByUser")
+                        .WithMany()
+                        .HasForeignKey("InitiatedByUserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Bill");
+
+                    b.Navigation("InitiatedByUser");
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.PaymentTransaction", b =>

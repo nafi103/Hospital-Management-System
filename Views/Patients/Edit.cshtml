@@ -93,10 +93,7 @@
                 <div class="row g-4 mb-4">
                     <div class="col-md-6" id="contactInfoDiv">
                         <label asp-for="ContactInfo" id="lblContactInfo" class="form-label fw-medium">Phone Number <span class="text-danger">*</span></label>
-                        <div class="input-group">
-                            <span class="input-group-text">+880</span>
-                            <input asp-for="ContactInfo" type="number" class="form-control" placeholder="1712312322" />
-                        </div>
+                        <input asp-for="ContactInfo" type="tel" class="form-control" placeholder="+8801712345678" />
                         <span asp-validation-for="ContactInfo" class="text-danger small"></span>
                     </div>
                     
@@ -124,10 +121,7 @@
 
                     <div class="col-md-6">
                         <label asp-for="EmergencyContactPhone" id="lblEmergencyPhone" class="form-label fw-medium">Emergency Phone <span class="text-danger">*</span></label>
-                        <div class="input-group">
-                            <span class="input-group-text">+880</span>
-                            <input asp-for="EmergencyContactPhone" type="number" class="form-control" placeholder="1712312322" />
-                        </div>
+                        <input asp-for="EmergencyContactPhone" type="tel" class="form-control" placeholder="+8801712345678" />
                         <span asp-validation-for="EmergencyContactPhone" class="text-danger small"></span>
                     </div>
                 </div>

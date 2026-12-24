@@ -1,4 +1,6 @@
+using System;
 using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations.Schema;
 using Microsoft.EntityFrameworkCore;
 
 namespace HospitalManagementSystem.Models
@@ -19,5 +21,21 @@ namespace HospitalManagementSystem.Models
         public string Description { get; set; }
         [Range(0.01, 10000000.00, ErrorMessage = "Billing item amount must be greater than zero.")]
         public decimal Amount { get; set; }
+
+        // Typed source foreign keys (replacing fragile regex parsing of Description)
+        public int? PrescriptionId { get; set; }
+        [ForeignKey("PrescriptionId")]
+        public Prescription? Prescription { get; set; }
+
+        public int? OperationId { get; set; }
+        [ForeignKey("OperationId")]
+        public Operation? Operation { get; set; }
+
+        public int? BedTransferId { get; set; }
+        [ForeignKey("BedTransferId")]
+        public BedTransfer? BedTransfer { get; set; }
+
+        public DateTime? BilledFromDate { get; set; }
+        public DateTime? BilledToDate { get; set; }
     }
 }
