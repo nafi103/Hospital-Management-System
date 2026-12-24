@@ -31,7 +31,7 @@ namespace HospitalManagementSystem.Controllers
             _bookingService = bookingService;
         }
 
-        private async Task<(Patient? ActivePatient, Patient? PrimaryPatient, List<Patient> Dependents, bool IsIdorForbidden)> ResolvePatientContextAsync(int? requestedPatientId = null)
+        private async Task<(Patient? ActivePatient, Patient? PrimaryPatient, List<Patient> Dependents, bool IsIdorForbidden)> ResolvePatientContextAsync(int? requestedPatientId = null, bool persistCookie = false)
         {
             var userIdClaim = User.FindFirst("UserId")?.Value;
             if (!int.TryParse(userIdClaim, out int userId))
@@ -69,7 +69,10 @@ namespace HospitalManagementSystem.Controllers
                     ? primaryPatient
                     : dependents.FirstOrDefault(d => d.Id == requestedPatientId.Value);
 
-                SetProfileCookie(activePatient!.Id);
+                if (persistCookie && activePatient != null)
+                {
+                    SetProfileCookie(activePatient.Id);
+                }
             }
             else if (Request.Cookies.TryGetValue("Portal_ActivePatientId", out var cookieVal) &&
                      int.TryParse(cookieVal, out var cookiePatientId) &&
@@ -115,13 +118,11 @@ namespace HospitalManagementSystem.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> SwitchProfile(int patientId, string? returnUrl = null)
         {
-            var (active, primary, dependents, isForbidden) = await ResolvePatientContextAsync(patientId);
+            var (active, primary, dependents, isForbidden) = await ResolvePatientContextAsync(patientId, persistCookie: true);
             if (isForbidden || active == null)
             {
                 return Forbid();
             }
-
-            SetProfileCookie(active.Id);
 
             if (!string.IsNullOrEmpty(returnUrl) && Url.IsLocalUrl(returnUrl))
             {
@@ -178,6 +179,7 @@ namespace HospitalManagementSystem.Controllers
             if (patient == null) return Forbid();
 
             var prescriptions = await _context.Prescriptions
+                .Include(p => p.Patient)
                 .Include(p => p.Doctor)
                 .Include(p => p.PrescriptionItems)
                     .ThenInclude(i => i.Medicine)
@@ -239,6 +241,22 @@ namespace HospitalManagementSystem.Controllers
                 return BadRequest(new { error = "Invalid doctor ID or date format (expected yyyy-MM-dd)." });
             }
 
+            if (excludeAppointmentId.HasValue)
+            {
+                var (_, primaryPatient, dependents, isForbidden) = await ResolvePatientContextAsync();
+                if (isForbidden || primaryPatient == null) return Forbid();
+
+                var allowedPatientIds = dependents.Select(d => d.Id).Append(primaryPatient.Id).ToList();
+                var ownsAppointment = await _context.Appointments
+                    .AsNoTracking()
+                    .AnyAsync(a => a.Id == excludeAppointmentId.Value && allowedPatientIds.Contains(a.PatientId));
+
+                if (!ownsAppointment)
+                {
+                    return Forbid();
+                }
+            }
+
             var slotsDto = await _bookingService.GetDailySlotsAsync(doctorId, parsedDate, excludeAppointmentId);
             return Json(slotsDto);
         }
@@ -293,6 +311,15 @@ namespace HospitalManagementSystem.Controllers
         {
             var (patient, primaryPatient, dependents, isForbidden) = await ResolvePatientContextAsync(model.PatientId);
             if (isForbidden || patient == null) return Forbid();
+
+            var validDoctor = await _context.Users
+                .AsNoTracking()
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == model.DoctorId && u.Role.RoleName == "Doctor");
+            if (validDoctor == null)
+            {
+                ModelState.AddModelError(nameof(model.DoctorId), "Please select a valid doctor.");
+            }
 
             if (!DateTime.TryParse(model.SelectedSlotTime, null, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out var slotStartUtc))
             {
@@ -459,15 +486,15 @@ namespace HospitalManagementSystem.Controllers
                         ModelState.AddModelError("SelectedSlotTime", "Another active appointment is already scheduled during this time interval.");
                     }
 
-                    if (model.Version > 0 && _context.Database.IsRelational())
+                    if (_context.Database.IsRelational())
                     {
-                        try
+                        if (model.Version == 0)
+                        {
+                            ModelState.AddModelError("", "Missing concurrency token. Please reload the reschedule page and try again.");
+                        }
+                        else
                         {
                             _context.Entry(tracked).Property(a => a.Version).OriginalValue = model.Version;
-                        }
-                        catch
-                        {
-                            // In-memory provider fallback
                         }
                     }
 

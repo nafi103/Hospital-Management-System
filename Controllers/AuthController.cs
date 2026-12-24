@@ -25,7 +25,7 @@ namespace HospitalManagementSystem.Controllers
         [AllowAnonymous]
         public IActionResult Login()
         {
-            if (User.Identity.IsAuthenticated)
+            if (User.Identity?.IsAuthenticated == true)
             {
                 return RedirectToAction("Index", "Home");
             }
@@ -34,10 +34,30 @@ namespace HospitalManagementSystem.Controllers
 
         [HttpPost]
         [AllowAnonymous]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Login(string username, string password)
         {
+            if (string.IsNullOrWhiteSpace(username) || string.IsNullOrEmpty(password))
+            {
+                ViewBag.Error = "Invalid username or password";
+                return View();
+            }
+
             var user = await _context.Users.Include(u => u.Role).FirstOrDefaultAsync(u => u.Username == username);
-            if (user == null || string.IsNullOrEmpty(password) || !BCrypt.Net.BCrypt.Verify(password, user.PasswordHash))
+            bool validPassword = false;
+            if (user != null && !string.IsNullOrEmpty(user.PasswordHash))
+            {
+                try
+                {
+                    validPassword = BCrypt.Net.BCrypt.Verify(password, user.PasswordHash);
+                }
+                catch (BCrypt.Net.SaltParseException)
+                {
+                    validPassword = false;
+                }
+            }
+
+            if (user == null || user.Role == null || !validPassword)
             {
                 ViewBag.Error = "Invalid username or password";
                 return View();
@@ -66,10 +86,10 @@ namespace HospitalManagementSystem.Controllers
             User? user = null;
             if (role == "Patient")
             {
-                // Prefer primary demo patient account, or fallback to any active patient account
+                // Prefer Rahim Uddin's seeded demo patient account, or fallback dynamically to the first linked patient
                 user = await _context.Users
                     .Include(u => u.Role)
-                    .FirstOrDefaultAsync(u => u.Username == "PT-202609-0001")
+                    .FirstOrDefaultAsync(u => u.Role.RoleName == "Patient" && u.FullName == "Rahim Uddin" && _context.Patients.Any(p => p.UserId == u.Id))
                     ?? await _context.Users
                         .Include(u => u.Role)
                         .Where(u => u.Role.RoleName == "Patient" && _context.Patients.Any(p => p.UserId == u.Id))
@@ -107,9 +127,11 @@ namespace HospitalManagementSystem.Controllers
             return RedirectAfterLogin(user.Role.RoleName);
         }
 
-        [AcceptVerbs("GET", "POST")]
+        [HttpPost]
+        [ValidateAntiForgeryToken]
         public async Task<IActionResult> Logout()
         {
+            Response.Cookies.Delete("Portal_ActivePatientId");
             await HttpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
             return RedirectToAction(nameof(Login));
         }
