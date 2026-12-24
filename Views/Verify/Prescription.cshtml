@@ -426,27 +426,54 @@
             });
         }
 
+        function buildSafeVerifyUrl(rawData) {
+            if (!rawData || typeof rawData !== 'string') return null;
+            var trimmed = rawData.trim();
+            if (!trimmed) return null;
+
+            var parsed;
+            try {
+                if (trimmed.indexOf('?') === -1 && trimmed.indexOf('id=') !== -1 && trimmed.indexOf('sig=') !== -1) {
+                    parsed = new URL('/Verify/Prescription?' + trimmed, window.location.origin);
+                } else {
+                    parsed = new URL(trimmed, window.location.origin);
+                }
+            } catch (err) {
+                return null;
+            }
+
+            if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return null;
+            if (parsed.origin !== window.location.origin) return null;
+            if (parsed.pathname.toLowerCase() !== '/verify/prescription') return null;
+
+            var allowedKeys = ['id', 'uhid', 'ts', 'sig'];
+            var safeParams = new URLSearchParams();
+            allowedKeys.forEach(function (key) {
+                var val = parsed.searchParams.get(key);
+                if (val !== null && val !== '') {
+                    safeParams.set(key, val);
+                }
+            });
+
+            if (!safeParams.has('id') || !safeParams.has('sig')) return null;
+            return '/Verify/Prescription?' + safeParams.toString();
+        }
+
         function handleUrlSubmit(e) {
             e.preventDefault();
             var input = document.getElementById('rawUrlInput').value.trim();
             if (!input) return;
 
-            if (input.includes('?')) {
-                var queryString = input.substring(input.indexOf('?'));
-                window.location.href = '/Verify/Prescription' + queryString;
-                return;
-            }
-
-            // If user pasted bare query string
-            if (input.includes('id=') && input.includes('sig=')) {
-                window.location.href = '/Verify/Prescription?' + input.replace(/^\?/, '');
+            var safeUrl = buildSafeVerifyUrl(input);
+            if (safeUrl) {
+                window.location.href = safeUrl;
                 return;
             }
 
             Swal.fire({
                 icon: 'warning',
                 title: 'Invalid Verification Link',
-                text: 'Please paste the complete verification URL or query string from the scanned QR code.'
+                text: 'Please paste a valid Nexus Hospital /Verify/Prescription URL or token parameters.'
             });
         }
 
@@ -468,12 +495,13 @@
                     if (typeof jsQR !== 'undefined') {
                         var code = jsQR(imgData.data, imgData.width, imgData.height);
                         if (code && code.data) {
-                            feedback.innerHTML = '<span class="text-success"><i class="bi bi-check-circle me-1"></i>QR Code Found! Validating...</span>';
-                            if (code.data.includes('?')) {
-                                window.location.href = '/Verify/Prescription' + code.data.substring(code.data.indexOf('?'));
-                            } else {
-                                window.location.href = code.data;
+                            var safeUrl = buildSafeVerifyUrl(code.data);
+                            if (safeUrl) {
+                                feedback.innerHTML = '<span class="text-success"><i class="bi bi-check-circle me-1"></i>QR Code Found! Validating...</span>';
+                                window.location.href = safeUrl;
+                                return;
                             }
+                            feedback.innerHTML = '<span class="text-danger"><i class="bi bi-shield-x me-1"></i>QR code does not contain a valid Nexus Hospital prescription verification link.</span>';
                             return;
                         }
                     }
@@ -528,10 +556,15 @@
                                 var code = jsQR(imageData.data, imageData.width, imageData.height);
                                 if (code && code.data) {
                                     stopCamera();
-                                    if (code.data.includes('?')) {
-                                        window.location.href = '/Verify/Prescription' + code.data.substring(code.data.indexOf('?'));
+                                    var safeUrl = buildSafeVerifyUrl(code.data);
+                                    if (safeUrl) {
+                                        window.location.href = safeUrl;
                                     } else {
-                                        window.location.href = code.data;
+                                        Swal.fire({
+                                            icon: 'warning',
+                                            title: 'Invalid QR Code',
+                                            text: 'Scanned QR code does not contain a valid Nexus Hospital prescription verification link.'
+                                        });
                                     }
                                 }
                             }

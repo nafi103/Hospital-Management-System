@@ -1,4 +1,14 @@
 $(document).ready(function () {
+    function escapeHtml(value) {
+        if (value === null || value === undefined) return "";
+        return String(value)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     let audioUnlocked = false;
     const unlockAudio = function () { audioUnlocked = true; };
     window.addEventListener('pointerdown', unlockAudio, { once: true });
@@ -17,8 +27,8 @@ $(document).ready(function () {
                 ding.play().catch(function () { /* Audio blocked gracefully */ });
             }
 
-            // 2. Set Message and Show Toast
-            document.getElementById("notificationMessage").innerHTML = `<b>${patientName}</b> has finished their consultation.<br>Please prepare the next patient!`;
+            // 2. Set Message and Show Toast (HTML-escaped to prevent stored XSS)
+            document.getElementById("notificationMessage").innerHTML = `<b>${escapeHtml(patientName)}</b> has finished their consultation.<br>Please prepare the next patient!`;
             
             const toastEl = document.getElementById("notificationToast");
             const toast = new bootstrap.Toast(toastEl);
@@ -43,6 +53,14 @@ $(document).ready(function () {
 
                 const container = document.getElementById("active-consultations-container");
                 if (container) {
+                    const safeId = escapeHtml(payload.id);
+                    const safePatientId = escapeHtml(payload.patientId);
+                    const safeDoctorId = escapeHtml(payload.doctorId);
+                    const safeTime = escapeHtml(payload.time);
+                    const safePatientName = escapeHtml(payload.patientName);
+                    const safeUhid = escapeHtml(payload.uhid);
+                    const safeReason = escapeHtml(payload.reason);
+
                     const col = document.createElement("div");
                     col.className = "col-12 fade-in-card";
                     col.id = "consultation-card-" + payload.id;
@@ -50,7 +68,7 @@ $(document).ready(function () {
 
                     // Safely get token
                     const tokenElement = document.querySelector('input[name="__RequestVerificationToken"]');
-                    const tokenValue = tokenElement ? tokenElement.value : '';
+                    const tokenValue = escapeHtml(tokenElement ? tokenElement.value : '');
 
                     // Mirrors the triage badge DoctorDashboard/Index.cshtml renders server-side
                     // for vitals recorded before this patient was sent in - kept here too so a
@@ -61,9 +79,9 @@ $(document).ready(function () {
                         triageHtml = `
                             <div class="mb-3">
                                 <span class="badge bg-${triageClass} bg-opacity-10 text-${triageClass} border border-${triageClass}-subtle mb-2">
-                                    <i class="bi bi-clipboard2-pulse me-1"></i> Triage: ${payload.triage}
+                                    <i class="bi bi-clipboard2-pulse me-1"></i> Triage: ${escapeHtml(payload.triage)}
                                 </span>
-                                <div class="small text-muted">${payload.vitalsSummary || ''}</div>
+                                <div class="small text-muted">${escapeHtml(payload.vitalsSummary || '')}</div>
                             </div>`;
                     }
 
@@ -76,29 +94,29 @@ $(document).ready(function () {
                                 <div class="col-md-7 pe-md-4 mb-4 mb-md-0">
                                     <div class="d-flex justify-content-between align-items-center mb-3">
                                         <span class="badge bg-primary">In Consultation</span>
-                                        <small class="text-muted"><i class="bi bi-clock"></i> Sent in ${payload.time}</small>
+                                        <small class="text-muted"><i class="bi bi-clock"></i> Sent in ${safeTime}</small>
                                     </div>
 
-                                    <h4 class="fw-bold text-primary mb-1">${payload.patientName}</h4>
-                                    <p class="text-muted mb-2"><i class="bi bi-person-badge"></i> UHID: ${payload.uhid}</p>
+                                    <h4 class="fw-bold text-primary mb-1">${safePatientName}</h4>
+                                    <p class="text-muted mb-2"><i class="bi bi-person-badge"></i> UHID: ${safeUhid}</p>
                                     ${triageHtml}
 
                                     <div class="bg-light p-3 rounded mb-4">
                                         <h6 class="fw-bold mb-2 text-muted">Reason for Visit:</h6>
-                                        <p class="mb-0">${payload.reason}</p>
+                                        <p class="mb-0">${safeReason}</p>
                                     </div>
 
                                     <div class="d-grid gap-2 mb-3">
-                                        <a href="/MedicalRecords/Create?patientId=${payload.patientId}&doctorId=${payload.doctorId}&appointmentId=${payload.id}" class="btn btn-outline-primary text-start">
+                                        <a href="/MedicalRecords/Create?patientId=${safePatientId}&doctorId=${safeDoctorId}&appointmentId=${safeId}" class="btn btn-outline-primary text-start">
                                             <i class="bi bi-file-medical me-2"></i> Add Medical Record
                                         </a>
-                                        <a href="/Prescriptions/Create?patientId=${payload.patientId}&doctorId=${payload.doctorId}" class="btn btn-outline-primary text-start">
+                                        <a href="/Prescriptions/Create?patientId=${safePatientId}&doctorId=${safeDoctorId}" class="btn btn-outline-primary text-start">
                                             <i class="bi bi-capsule me-2"></i> Write Prescription
                                         </a>
                                     </div>
 
                                     <div class="d-flex justify-content-start pt-3 border-top">
-                                        <form action="/DoctorDashboard/MarkCompleted/${payload.id}" method="post" style="display:inline;">
+                                        <form action="/DoctorDashboard/MarkCompleted/${safeId}" method="post" style="display:inline;">
                                             <input name="__RequestVerificationToken" type="hidden" value="${tokenValue}">
                                             <button type="submit" class="btn btn-success px-4" title="Finish Consultation">
                                                 <i class="bi bi-check2-circle me-1"></i> Mark Completed

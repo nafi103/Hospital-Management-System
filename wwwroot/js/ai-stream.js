@@ -12,8 +12,19 @@ $(document).ready(function () {
     const listContainer = document.getElementById("aiSuggestionsList");
     const patientId = btn.dataset.patientId;
 
+    function escapeHtml(value) {
+        if (value === null || value === undefined) return "";
+        return String(value)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     function stripMarkers(text) {
-        return text.replace(/\[\[rec:(\d+)\]\]/g, function (_, id) {
+        // Escape untrusted streamed text BEFORE injecting safe citation anchor HTML
+        return escapeHtml(text).replace(/\[\[rec:(\d+)\]\]/g, function (_, id) {
             return '<a href="#record-card-' + id + '" class="ai-cite-pill" data-record-id="' + id + '" title="Highlight Medical Record #' + id + '"><i class="bi bi-file-earmark-medical"></i>Rec #' + id + '</a>';
         });
     }
@@ -80,7 +91,7 @@ $(document).ready(function () {
             buffer = "";
             feed.classList.add("d-none");
             placeholder.classList.remove("d-none");
-            placeholder.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> ' + message;
+            placeholder.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> ' + escapeHtml(message);
         });
 
         connection.on("StreamError", function (message) {
