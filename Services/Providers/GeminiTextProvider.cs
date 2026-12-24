@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Net;
 using System.Net.Http;
@@ -7,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Threading;
 using Google.GenAI;
 using Google.GenAI.Types;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using HospitalManagementSystem.Models;
 
@@ -14,10 +14,9 @@ namespace HospitalManagementSystem.Services.Providers
 {
     public class GeminiTextProvider : IAiTextProvider
     {
-        // Google.GenAI.Client owns its own HttpClient, so instances are cached per API
-        // key rather than rebuilt on every call. A rotated/removed key simply stops
-        // being looked up - the stale entry is harmless, unused garbage.
-        private static readonly ConcurrentDictionary<string, Client> _clients = new();
+        // Bounded evicting client cache: reuses underlying HttpClients per API key
+        // while capping memory if keys are rotated frequently.
+        private static readonly MemoryCache _clients = new(new MemoryCacheOptions { SizeLimit = 16 });
 
         private readonly ILogger<GeminiTextProvider> _logger;
 
@@ -28,8 +27,22 @@ namespace HospitalManagementSystem.Services.Providers
 
         public AiProviderType Type => AiProviderType.Gemini;
 
-        private static Client GetClient(string apiKey) =>
-            _clients.GetOrAdd(apiKey, key => new Client(apiKey: key));
+        private static Client GetClient(string apiKey)
+        {
+            return _clients.GetOrCreate(apiKey, entry =>
+            {
+                entry.Size = 1;
+                entry.SlidingExpiration = TimeSpan.FromMinutes(30);
+                entry.RegisterPostEvictionCallback((_, value, _, _) =>
+                {
+                    if (value is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                });
+                return new Client(apiKey: apiKey);
+            })!;
+        }
 
         public async IAsyncEnumerable<AiStreamChunk> StreamAsync(
             string apiKey, string modelId, string systemInstruction, string userContent,
@@ -122,6 +135,9 @@ namespace HospitalManagementSystem.Services.Providers
             if (string.IsNullOrWhiteSpace(apiKey)) return (false, "API key is required.");
             if (string.IsNullOrWhiteSpace(modelId)) return (false, "Model ID is required.");
 
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
             try
             {
                 var client = GetClient(apiKey);
@@ -131,7 +147,7 @@ namespace HospitalManagementSystem.Services.Providers
                 };
 
                 await using var enumerator = client.Models.GenerateContentStreamAsync(
-                    model: modelId, contents: "ping", config: config, cancellationToken: ct).GetAsyncEnumerator(ct);
+                    model: modelId, contents: "ping", config: config, cancellationToken: timeoutCts.Token).GetAsyncEnumerator(timeoutCts.Token);
 
                 await enumerator.MoveNextAsync();
                 return (true, null);

@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -17,7 +19,8 @@ namespace HospitalManagementSystem.Tests.Integration
         private async Task<(ApplicationDbContext Context, PrescriptionsController Controller)> CreateTestSetupAsync()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PrescriptionsController(context);
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var controller = new PrescriptionsController(context, pharmacy);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePharmacist(pharmacistId: 35));
             return (context, controller);
         }

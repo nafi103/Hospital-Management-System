@@ -36,13 +36,14 @@ namespace HospitalManagementSystem.Services
             var startUtc = HospitalClock.GetStartOfDayUtc(todayLocal);
             var endUtc = HospitalClock.GetEndOfDayUtc(todayLocal);
 
+            // Only waiting (Scheduled) patients belong in queue rank / EWT calculations;
+            // InConsultation patients are already inside the doctor's chamber.
             var appointments = await _context.Appointments
                 .Include(a => a.Patient)
                 .Where(a => a.DoctorId == doctorId
                          && a.AppointmentDatetime >= startUtc
                          && a.AppointmentDatetime < endUtc
-                         && a.Status != AppointmentStatus.Cancelled
-                         && a.Status != AppointmentStatus.Completed)
+                         && a.Status == AppointmentStatus.Scheduled)
                 .ToListAsync(ct);
 
             var appointmentIds = appointments.Select(a => a.Id).ToList();
@@ -67,7 +68,7 @@ namespace HospitalManagementSystem.Services
                 if (latestVitalByAppt.TryGetValue(appt.Id, out var vital))
                 {
                     priority = vital.TriagePriority;
-                    if (appt.Patient?.IsChild != true)
+                    if (appt.Patient?.IsPediatric != true)
                     {
                         var calc = News2Calculator.Calculate(
                             vital.RespiratoryRate, vital.Spo2, vital.OnSupplementalOxygen,
@@ -117,7 +118,7 @@ namespace HospitalManagementSystem.Services
         {
             var queue = await GetDoctorQueueAsync(doctorId, ct);
 
-            // Broadcast to the doctor's channel and assistant channel
+            // Broadcast the full ordered queue once (contains QueueRank and EstimatedWaitMinutes per patient)
             await _hubContext.Clients.Group($"Doctor_{doctorId}").SendAsync(
                 "QueueOrderUpdated",
                 new
@@ -128,21 +129,6 @@ namespace HospitalManagementSystem.Services
                     Queue = queue
                 },
                 ct);
-
-            // Broadcast estimated wait times for individual patient tracking
-            foreach (var item in queue)
-            {
-                await _hubContext.Clients.Group($"Doctor_{doctorId}").SendAsync(
-                    "PatientWaitTimeUpdated",
-                    new
-                    {
-                        AppointmentId = item.AppointmentId,
-                        PatientId = item.PatientId,
-                        QueueRank = item.QueueRank,
-                        EstimatedWaitMinutes = item.EstimatedWaitMinutes
-                    },
-                    ct);
-            }
         }
 
         public DeltaNews2Result ComputeDeltaNews2(PatientVital currentVital, IEnumerable<PatientVital> pastVitals)

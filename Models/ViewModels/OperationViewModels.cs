@@ -19,6 +19,13 @@ namespace HospitalManagementSystem.Models.ViewModels
         [Display(Name = "Operating Theatre Room")]
         public string OtRoom { get; set; } = "OT-1";
 
+        [Display(Name = "Operating Theatre")]
+        public int? OperatingTheatreId { get; set; }
+
+        [Range(0, 10000000, ErrorMessage = "Procedure fee must be non-negative.")]
+        [Display(Name = "Procedure Fee (৳)")]
+        public decimal ProcedureFee { get; set; } = 15000.00m;
+
         [Required(ErrorMessage = "Please specify the operation date and time.")]
         [Display(Name = "Operation Date & Time")]
         public DateTime OperationDatetime { get; set; } = DateTime.UtcNow.AddDays(1);

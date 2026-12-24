@@ -13,6 +13,16 @@ $(document).ready(function () {
     const listContainer = document.getElementById("patientInstructionsList");
     const prescriptionId = btn.dataset.prescriptionId;
 
+    function escapeHtml(value) {
+        if (value === null || value === undefined) return "";
+        return String(value)
+            .replace(/&/g, "&amp;")
+            .replace(/</g, "&lt;")
+            .replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;")
+            .replace(/'/g, "&#39;");
+    }
+
     function resetUi() {
         btn.disabled = false;
         btn.innerHTML = '<i class="bi bi-translate me-1"></i> Generate Instructions';
@@ -57,7 +67,7 @@ $(document).ready(function () {
             buffer = "";
             feed.classList.add("d-none");
             placeholder.classList.remove("d-none");
-            placeholder.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> ' + message;
+            placeholder.innerHTML = '<span class="spinner-border spinner-border-sm me-1"></span> ' + escapeHtml(message);
         });
 
         connection.on("StreamError", function (message) {
@@ -92,7 +102,10 @@ $(document).ready(function () {
                 // instead of back here.
                 const returnUrl = encodeURIComponent(window.location.pathname);
                 return fetch("/AiReview/RenderSuggestion/" + data.suggestionId + "?returnUrl=" + returnUrl)
-                    .then(r => r.text())
+                    .then(r => {
+                        if (!r.ok) throw new Error("Failed to render instruction sheet (HTTP " + r.status + ").");
+                        return r.text();
+                    })
                     .then(html => {
                         placeholder.classList.add("d-none");
                         feed.classList.add("d-none");

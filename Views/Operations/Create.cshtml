@@ -64,19 +64,25 @@
                         </div>
 
                         <div class="col-md-6">
-                            <label asp-for="OperationDatetime" class="form-label fw-semibold">Scheduled Date & Time (UTC) <span class="text-danger">*</span></label>
-                            <input asp-for="OperationDatetime" class="form-control" type="datetime-local" />
+                            <label asp-for="OperationDatetime" class="form-label fw-semibold">Scheduled Date & Time (Hospital Time) <span class="text-danger">*</span></label>
+                            <input asp-for="OperationDatetime" class="form-control" type="datetime-local" value="@Model.OperationDatetime.ToString("yyyy-MM-ddTHH:mm")" />
                             <span asp-validation-for="OperationDatetime" class="text-danger small"></span>
                             <small class="text-muted">Standard surgical slot allocation: 2 hours.</small>
                         </div>
 
-                        <div class="col-12">
+                        <div class="col-md-6">
                             <label asp-for="RecoveryBedId" class="form-label fw-semibold">Post-Op Recovery Bed (ICU / Cabin) <span class="text-danger">*</span></label>
                             <select asp-for="RecoveryBedId" class="form-select" asp-items="ViewBag.RecoveryBeds">
                                 <option value="">-- Select Available ICU or Cabin Bed --</option>
                             </select>
                             <span asp-validation-for="RecoveryBedId" class="text-danger small"></span>
-                            <small class="text-muted">Earmarks the bed automatically for inpatient recovery via BedTransfers.</small>
+                            <small class="text-muted">Earmarks the bed automatically for inpatient recovery.</small>
+                        </div>
+
+                        <div class="col-md-6">
+                            <label asp-for="ProcedureFee" class="form-label fw-semibold">Procedure Fee (৳) <span class="text-danger">*</span></label>
+                            <input asp-for="ProcedureFee" class="form-control" type="number" step="0.01" min="0" />
+                            <span asp-validation-for="ProcedureFee" class="text-danger small"></span>
                         </div>
 
                         <div class="col-12">

@@ -52,7 +52,8 @@ namespace HospitalManagementSystem.Services
             if (!response.IsSuccessStatusCode)
             {
                 var body = await response.Content.ReadAsStringAsync(ct);
-                throw new HttpRequestException($"Groq request failed: {body}", null, response.StatusCode);
+                var snippet = body.Length > 200 ? body[..200] + "..." : body;
+                throw new HttpRequestException($"Groq request failed ({(int)response.StatusCode}): {snippet}", null, response.StatusCode);
             }
 
             using var stream = await response.Content.ReadAsStreamAsync(ct);
@@ -116,13 +117,17 @@ namespace HospitalManagementSystem.Services
             };
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
 
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(System.TimeSpan.FromSeconds(10));
+
             try
             {
-                using var response = await _http.SendAsync(request, ct);
+                using var response = await _http.SendAsync(request, timeoutCts.Token);
                 if (!response.IsSuccessStatusCode)
                 {
-                    var body = await response.Content.ReadAsStringAsync(ct);
-                    return (false, $"Groq request failed ({response.StatusCode}): {body}");
+                    var body = await response.Content.ReadAsStringAsync(timeoutCts.Token);
+                    var snippet = body.Length > 200 ? body[..200] + "..." : body;
+                    return (false, $"Groq request failed ({response.StatusCode}): {snippet}");
                 }
                 return (true, null);
             }

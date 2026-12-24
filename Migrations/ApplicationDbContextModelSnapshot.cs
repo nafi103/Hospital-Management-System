@@ -1154,6 +1154,9 @@ namespace Hospital_Management_System.Migrations
                     b.Property<int?>("ProcessedById")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("ReferenceTransactionId")
+                        .HasColumnType("integer");
+
                     b.Property<string>("RowHash")
                         .HasMaxLength(64)
                         .HasColumnType("character varying(64)");
@@ -1164,6 +1167,9 @@ namespace Hospital_Management_System.Migrations
                     b.Property<string>("TransactionId")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)");
+
+                    b.Property<int>("TransactionType")
+                        .HasColumnType("integer");
 
                     b.HasKey("Id");
 
@@ -1176,6 +1182,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("ProcessedById");
 
+                    b.HasIndex("ReferenceTransactionId");
+
                     b.HasIndex("TransactionDate");
 
                     b.HasIndex("TransactionId")
@@ -1186,6 +1194,12 @@ namespace Hospital_Management_System.Migrations
                     b.ToTable("PaymentTransactions", t =>
                         {
                             t.HasCheckConstraint("ck_payment_transactions_amount_pos", "\"Amount\" > 0");
+
+                            t.HasCheckConstraint("ck_payment_transactions_no_self_ref", "\"ReferenceTransactionId\" IS NULL OR \"ReferenceTransactionId\" <> \"Id\"");
+
+                            t.HasCheckConstraint("ck_payment_transactions_payment_no_ref", "\"TransactionType\" <> 0 OR \"ReferenceTransactionId\" IS NULL");
+
+                            t.HasCheckConstraint("ck_payment_transactions_refund_has_ref", "\"TransactionType\" = 0 OR \"ReferenceTransactionId\" IS NOT NULL");
                         });
                 });
 
@@ -1820,9 +1834,16 @@ namespace Hospital_Management_System.Migrations
                         .HasForeignKey("ProcessedById")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("HospitalManagementSystem.Models.PaymentTransaction", "ReferenceTransaction")
+                        .WithMany()
+                        .HasForeignKey("ReferenceTransactionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("Bill");
 
                     b.Navigation("ProcessedBy");
+
+                    b.Navigation("ReferenceTransaction");
                 });
 
             modelBuilder.Entity("HospitalManagementSystem.Models.Prescription", b =>

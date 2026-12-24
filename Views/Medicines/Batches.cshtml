@@ -1,0 +1,157 @@
+@model IEnumerable<HospitalManagementSystem.Models.MedicineBatch>
+@using HospitalManagementSystem.Models
+@using HospitalManagementSystem.Services
+
+@{
+    var medicine = (Medicine)ViewBag.Medicine;
+    ViewData["Title"] = $"Batches — {medicine.Name}";
+}
+
+<div class="mb-4 border-bottom pb-3 d-flex justify-content-between align-items-end">
+    <div>
+        <a asp-action="Index" class="text-decoration-none text-muted mb-2 d-inline-block">
+            <i class="bi bi-arrow-left"></i> Back to Inventory
+        </a>
+        <h2 class="mb-1">FEFO Batches — @medicine.Name</h2>
+        <p class="text-muted mb-0">@medicine.GenericName @medicine.Strength &middot; Total Stock: <strong>@medicine.StockQuantity</strong> units</p>
+    </div>
+    <button type="button" class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#receiveBatchModal">
+        <i class="bi bi-plus-circle me-1"></i> Receive Batch
+    </button>
+</div>
+
+<partial name="_ActionSuccessBanner" />
+
+<div class="pro-card p-0 overflow-hidden">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0">
+            <thead class="table-light">
+                <tr>
+                    <th class="ps-4">Batch Number</th>
+                    <th>Expiry Date</th>
+                    <th>Status</th>
+                    <th>Remaining / Initial</th>
+                    <th class="text-end pe-4">Adjust</th>
+                </tr>
+            </thead>
+            <tbody>
+                @if (Model != null && Model.Any())
+                {
+                    foreach (var batch in Model)
+                    {
+                        <tr>
+                            <td class="ps-4 fw-bold">@batch.BatchNumber</td>
+                            <td>@HospitalClock.ToHospitalLocal(batch.ExpiryDate).ToString("MMM dd, yyyy")</td>
+                            <td>
+                                @if (batch.IsExpired)
+                                {
+                                    <span class="badge bg-danger bg-opacity-10 text-danger border border-danger-subtle">Expired</span>
+                                }
+                                else if (batch.IsNearExpiry)
+                                {
+                                    <span class="badge bg-warning bg-opacity-10 text-warning border border-warning-subtle">Near Expiry</span>
+                                }
+                                else
+                                {
+                                    <span class="badge bg-success bg-opacity-10 text-success border border-success-subtle">Active</span>
+                                }
+                            </td>
+                            <td>
+                                <span class="fw-medium">@batch.QuantityRemaining</span> / @batch.InitialQuantity units
+                            </td>
+                            <td class="text-end pe-4">
+                                <button type="button"
+                                        class="btn btn-sm btn-outline-secondary"
+                                        data-bs-toggle="modal"
+                                        data-bs-target="#adjustBatchModal-@batch.Id">
+                                    <i class="bi bi-sliders me-1"></i> Adjust
+                                </button>
+                            </td>
+                        </tr>
+                    }
+                }
+                else
+                {
+                    <tr>
+                        <td colspan="5" class="text-center py-5 text-muted">
+                            <i class="bi bi-layers fs-1 d-block mb-3 text-black-50"></i>
+                            No batches recorded yet. Click "Receive Batch" to track FEFO expiry stock.
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- Receive Batch Modal -->
+<div class="modal fade" id="receiveBatchModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form asp-action="ReceiveBatch" method="post">
+                @Html.AntiForgeryToken()
+                <input type="hidden" name="medicineId" value="@medicine.Id" />
+                <div class="modal-header">
+                    <h5 class="modal-title">Receive New Batch — @medicine.Name</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Batch Number <span class="text-danger">*</span></label>
+                        <input type="text" name="batchNumber" class="form-control" maxlength="50" required />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Expiry Date <span class="text-danger">*</span></label>
+                        <input type="date" name="expiryDate" class="form-control" min="@HospitalClock.Today.AddDays(1).ToString("yyyy-MM-dd")" required />
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Quantity Received <span class="text-danger">*</span></label>
+                        <input type="number" name="quantity" class="form-control" min="1" required />
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Receive Batch</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Adjust Batch Modals -->
+@if (Model != null)
+{
+    foreach (var batch in Model)
+    {
+        <div class="modal fade" id="adjustBatchModal-@batch.Id" tabindex="-1" aria-hidden="true">
+            <div class="modal-dialog">
+                <div class="modal-content">
+                    <form asp-action="AdjustBatch" method="post">
+                        @Html.AntiForgeryToken()
+                        <input type="hidden" name="batchId" value="@batch.Id" />
+                        <input type="hidden" name="medicineId" value="@medicine.Id" />
+                        <div class="modal-header">
+                            <h5 class="modal-title">Adjust Batch — @batch.BatchNumber</h5>
+                            <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                        </div>
+                        <div class="modal-body">
+                            <p class="small text-muted">Initial received: <strong>@batch.InitialQuantity</strong> &middot; Current remaining: <strong>@batch.QuantityRemaining</strong></p>
+                            <div class="mb-3">
+                                <label class="form-label fw-medium">New Remaining Quantity</label>
+                                <input type="number" name="newQuantityRemaining" class="form-control" min="0" max="@batch.InitialQuantity" value="@batch.QuantityRemaining" required />
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-medium">Reason <span class="text-danger">*</span></label>
+                                <input type="text" name="reason" class="form-control" maxlength="200" placeholder="e.g. Damaged units, physical audit" required />
+                            </div>
+                        </div>
+                        <div class="modal-footer">
+                            <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                            <button type="submit" class="btn btn-primary">Save Adjustment</button>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+    }
+}

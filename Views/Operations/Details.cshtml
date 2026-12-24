@@ -64,8 +64,9 @@
                     <div class="col-sm-6">
                         <label class="text-muted small text-uppercase fw-semibold d-block">Surgical Window</label>
                         <div class="fw-bold fs-6">
-                            @Model.OperationDatetime.ToString("hh:mm tt") - @Model.OperationDatetime.AddHours(2).ToString("hh:mm tt") UTC
+                            @HospitalManagementSystem.Services.HospitalClock.ToHospitalLocal(Model.OperationDatetime).ToString("hh:mm tt") - @HospitalManagementSystem.Services.HospitalClock.ToHospitalLocal(Model.EndTime ?? Model.OperationDatetime.AddHours(2)).ToString("hh:mm tt")
                         </div>
+                        <small class="text-muted">Procedure Fee: ৳@Model.ProcedureFee.ToString("N2")</small>
                     </div>
                 </div>
 

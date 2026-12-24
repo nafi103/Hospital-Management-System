@@ -134,7 +134,8 @@ namespace HospitalManagementSystem.Tests.Portal
             IBkashPaymentService service,
             ClaimsPrincipal user)
         {
-            var controller = new BkashController(context, service, NullLogger<BkashController>.Instance);
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var controller = new BkashController(context, service, NullLogger<BkashController>.Instance, ledger);
             ControllerTestHelper.SetupController(controller, user);
             return controller;
         }
@@ -283,6 +284,17 @@ namespace HospitalManagementSystem.Tests.Portal
         {
             // Arrange: Payment execution completes successfully for Bill 200 (Amount: 1000)
             var (context, parentA, _, _, billParentA, _, _) = await SetupEnvironmentAsync();
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_SETTLE_200",
+                BillId = billParentA.Id,
+                InitiatedByUserId = 1000,
+                ExpectedAmount = 1000m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
+            await context.SaveChangesAsync();
+
             var service = new MockBkashPaymentService
             {
                 ExecutePaymentHandler = paymentId => Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
@@ -293,6 +305,8 @@ namespace HospitalManagementSystem.Tests.Portal
                     TrxID = "TRX_BKASH_999888",
                     TransactionStatus = "Completed",
                     Amount = "1000.00",
+                    Currency = "BDT",
+                    Intent = "sale",
                     MerchantInvoiceNumber = "BILL-200"
                 })
             };
@@ -322,6 +336,10 @@ namespace HospitalManagementSystem.Tests.Portal
             Assert.Equal("bKash", tx.PaymentMethod);
             Assert.Equal("TRX_BKASH_999888", tx.TransactionId);
             Assert.Contains("TRX_BKASH_999888", tx.Notes);
+
+            var intent = await context.PaymentIntents.SingleAsync(i => i.PaymentId == "PAY_SETTLE_200");
+            Assert.Equal(PaymentIntentStatus.Completed, intent.Status);
+            Assert.Equal("TRX_BKASH_999888", intent.CompletedTrxId);
         }
 
         [Fact]
@@ -340,6 +358,15 @@ namespace HospitalManagementSystem.Tests.Portal
                 Notes = "First receipt"
             };
             context.PaymentTransactions.Add(initialTx);
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_RELOAD_200",
+                BillId = billParentA.Id,
+                InitiatedByUserId = 1000,
+                ExpectedAmount = 1000m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
             billParentA.PaidAmount = 1000m;
             billParentA.Status = BillStatus.Paid;
             await context.SaveChangesAsync();
@@ -353,6 +380,8 @@ namespace HospitalManagementSystem.Tests.Portal
                     TrxID = "TRX_EXISTING_777", // Same TrxID!
                     TransactionStatus = "Completed",
                     Amount = "1000.00",
+                    Currency = "BDT",
+                    Intent = "sale",
                     MerchantInvoiceNumber = "BILL-200"
                 })
             };
@@ -379,6 +408,17 @@ namespace HospitalManagementSystem.Tests.Portal
         {
             // Arrange: Callback received for Child A's bill (Bill 201)
             var (context, parentA, _, _, _, billChildA, _) = await SetupEnvironmentAsync();
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_CHILD_201",
+                BillId = billChildA.Id,
+                InitiatedByUserId = 1000,
+                ExpectedAmount = 500m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
+            await context.SaveChangesAsync();
+
             var service = new MockBkashPaymentService
             {
                 ExecutePaymentHandler = paymentId => Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
@@ -388,6 +428,8 @@ namespace HospitalManagementSystem.Tests.Portal
                     TrxID = "TRX_CHILD_SETTLED_555",
                     TransactionStatus = "Completed",
                     Amount = "500.00",
+                    Currency = "BDT",
+                    Intent = "sale",
                     MerchantInvoiceNumber = "BILL-201"
                 })
             };
@@ -413,21 +455,37 @@ namespace HospitalManagementSystem.Tests.Portal
         }
 
         [Fact]
-        public async Task Callback_CrossTenantIDOR_Forbidden()
+        public async Task Callback_CrossTenantIDOR_BlockedBeforeExecute()
         {
-            // Arrange: Payment executed for Parent B's bill (Bill 202), but caller is Parent A
-            var (context, parentA, _, _, _, _, _) = await SetupEnvironmentAsync();
+            // Arrange: Intent exists for Parent B's bill (Bill 202), but caller is Parent A
+            var (context, parentA, _, _, _, _, billParentB) = await SetupEnvironmentAsync();
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_CROSS_202",
+                BillId = billParentB.Id,
+                InitiatedByUserId = 1002,
+                ExpectedAmount = 800m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
+            await context.SaveChangesAsync();
+
+            var executeCalled = false;
             var service = new MockBkashPaymentService
             {
-                ExecutePaymentHandler = paymentId => Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
+                ExecutePaymentHandler = paymentId =>
                 {
-                    StatusCode = "0000",
-                    PaymentID = paymentId,
-                    TrxID = "TRX_MALICIOUS_444",
-                    TransactionStatus = "Completed",
-                    Amount = "800.00",
-                    MerchantInvoiceNumber = "BILL-202" // Bill belongs to Parent B!
-                })
+                    executeCalled = true;
+                    return Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
+                    {
+                        StatusCode = "0000",
+                        PaymentID = paymentId,
+                        TrxID = "TRX_MALICIOUS_444",
+                        TransactionStatus = "Completed",
+                        Amount = "800.00",
+                        MerchantInvoiceNumber = "BILL-202"
+                    });
+                }
             };
 
             var user = TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: parentA.Uhid);
@@ -436,9 +494,123 @@ namespace HospitalManagementSystem.Tests.Portal
             // Act
             var result = await controller.Callback(paymentID: "PAY_CROSS_202", status: "success");
 
-            // Assert: Blocked by IDOR guard
+            // Assert: Blocked BEFORE ExecutePaymentAsync is ever invoked!
             Assert.IsType<ForbidResult>(result);
+            Assert.False(executeCalled);
             Assert.Empty(await context.PaymentTransactions.Where(t => t.TransactionId == "TRX_MALICIOUS_444").ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_UninitiatedPaymentId_RejectedWithoutCallingExecute()
+        {
+            var (context, parentA, _, _, _, _, _) = await SetupEnvironmentAsync();
+            var executeCalled = false;
+            var service = new MockBkashPaymentService
+            {
+                ExecutePaymentHandler = _ =>
+                {
+                    executeCalled = true;
+                    return Task.FromResult<BkashExecutePaymentResponse?>(null);
+                }
+            };
+
+            var user = TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: parentA.Uhid);
+            var controller = CreateController(context, service, user);
+
+            var result = await controller.Callback(paymentID: "PAY_FORGED_UNKNOWN", status: "success");
+            Assert.IsType<RedirectToActionResult>(result);
+            Assert.False(executeCalled);
+            Assert.Contains("could not be verified", controller.TempData["ErrorMessage"]?.ToString());
+        }
+
+        [Fact]
+        public async Task Callback_OverpaymentPostCapture_FlagsPendingReconciliation()
+        {
+            var (context, parentA, _, _, billParentA, _, _) = await SetupEnvironmentAsync();
+            // Simulate a concurrent cash payment settling the bill while bKash checkout was in progress
+            context.PaymentTransactions.Add(new PaymentTransaction
+            {
+                BillId = billParentA.Id,
+                Amount = 1000m,
+                PaymentMethod = "Cash",
+                TransactionDate = DateTime.UtcNow
+            });
+            billParentA.PaidAmount = 1000m;
+            billParentA.Status = BillStatus.Paid;
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_RACE_200",
+                BillId = billParentA.Id,
+                InitiatedByUserId = 1000,
+                ExpectedAmount = 1000m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
+            await context.SaveChangesAsync();
+
+            var service = new MockBkashPaymentService
+            {
+                ExecutePaymentHandler = paymentId => Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
+                {
+                    StatusCode = "0000",
+                    PaymentID = paymentId,
+                    TrxID = "TRX_OVERPAY_999",
+                    TransactionStatus = "Completed",
+                    Amount = "1000.00",
+                    Currency = "BDT",
+                    Intent = "sale",
+                    MerchantInvoiceNumber = "BILL-200"
+                })
+            };
+
+            var user = TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: parentA.Uhid);
+            var controller = CreateController(context, service, user);
+
+            await controller.Callback(paymentID: "PAY_RACE_200", status: "success");
+
+            var intent = await context.PaymentIntents.SingleAsync(i => i.PaymentId == "PAY_RACE_200");
+            Assert.Equal(PaymentIntentStatus.PendingReconciliation, intent.Status);
+            Assert.Equal("TRX_OVERPAY_999", intent.CompletedTrxId);
+            Assert.Single(await context.PaymentTransactions.Where(t => t.BillId == billParentA.Id).ToListAsync());
+        }
+
+        [Fact]
+        public async Task Callback_CurrencyMismatch_FlagsPendingReconciliation()
+        {
+            var (context, parentA, _, _, billParentA, _, _) = await SetupEnvironmentAsync();
+            context.PaymentIntents.Add(new PaymentIntent
+            {
+                PaymentId = "PAY_USD_200",
+                BillId = billParentA.Id,
+                InitiatedByUserId = 1000,
+                ExpectedAmount = 1000m,
+                Currency = "BDT",
+                Status = PaymentIntentStatus.Pending
+            });
+            await context.SaveChangesAsync();
+
+            var service = new MockBkashPaymentService
+            {
+                ExecutePaymentHandler = paymentId => Task.FromResult<BkashExecutePaymentResponse?>(new BkashExecutePaymentResponse
+                {
+                    StatusCode = "0000",
+                    PaymentID = paymentId,
+                    TrxID = "TRX_USD_123",
+                    TransactionStatus = "Completed",
+                    Amount = "1000.00",
+                    Currency = "USD",
+                    Intent = "sale",
+                    MerchantInvoiceNumber = "BILL-200"
+                })
+            };
+
+            var user = TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: parentA.Uhid);
+            var controller = CreateController(context, service, user);
+
+            await controller.Callback(paymentID: "PAY_USD_200", status: "success");
+
+            var intent = await context.PaymentIntents.SingleAsync(i => i.PaymentId == "PAY_USD_200");
+            Assert.Equal(PaymentIntentStatus.PendingReconciliation, intent.Status);
         }
     }
 }

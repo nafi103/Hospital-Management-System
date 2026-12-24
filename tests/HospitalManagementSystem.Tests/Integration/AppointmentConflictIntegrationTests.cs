@@ -21,10 +21,9 @@ namespace HospitalManagementSystem.Tests.Integration
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
             var hubContext = new TestHubContext<NotificationHub>();
-            var scopeFactory = new TestServiceScopeFactory();
             var logger = NullLogger<AppointmentsController>.Instance;
 
-            var controller = new AppointmentsController(context, hubContext, scopeFactory, logger);
+            var controller = new AppointmentsController(context, hubContext, logger, new DoctorScheduleService(context), new ArrivalSummaryQueue());
             ControllerTestHelper.SetupController(controller, user);
             return (context, controller);
         }
@@ -272,6 +271,114 @@ namespace HospitalManagementSystem.Tests.Integration
             // Verify status in DB remains Completed
             var dbAppt = await context.Appointments.FindAsync(appt.Id);
             Assert.Equal(AppointmentStatus.Completed, dbAppt!.Status);
+        }
+
+        [Fact]
+        public async Task Create_DoctorInSurgery_RejectedViaBookingService()
+        {
+            var (context, controller) = await CreateTestSetupAsync(TestPrincipalFactory.CreateReceptionist());
+
+            var tomorrow = DateTime.UtcNow.Date.AddDays(1);
+            var opStartLocal = tomorrow.AddHours(10);
+            var opStartUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(opStartLocal, DateTimeKind.Unspecified), HospitalClock.TimeZone);
+
+            context.Operations.Add(new Operation
+            {
+                PatientId = 100,
+                SurgeonId = 10,
+                OtRoom = "OT-1",
+                OperationDatetime = opStartUtc,
+                EndTime = opStartUtc.AddHours(2),
+                PreparationChecklist = "Pre-op done",
+                Status = OperationStatus.Scheduled,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var appt = new Appointment
+            {
+                PatientId = 101,
+                DoctorId = 10,
+                AppointmentDatetime = opStartLocal.AddMinutes(30),
+                ReasonForVisit = "Clinic visit during surgery"
+            };
+
+            var result = await controller.Create(appt);
+
+            Assert.IsType<ViewResult>(result);
+            Assert.False(controller.ModelState.IsValid);
+            Assert.Contains("scheduled in surgery", controller.ModelState["AppointmentDatetime"]!.Errors.First().ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Create_UnalignedSlotTime_Rejected()
+        {
+            var (context, controller) = await CreateTestSetupAsync(TestPrincipalFactory.CreateReceptionist());
+
+            var tomorrow = DateTime.UtcNow.Date.AddDays(1).AddHours(10).AddMinutes(7);
+            var appt = new Appointment
+            {
+                PatientId = 101,
+                DoctorId = 10,
+                AppointmentDatetime = tomorrow,
+                ReasonForVisit = "Unaligned slot"
+            };
+
+            var result = await controller.Create(appt);
+
+            Assert.IsType<ViewResult>(result);
+            Assert.False(controller.ModelState.IsValid);
+            Assert.Contains("15-minute boundaries", controller.ModelState["AppointmentDatetime"]!.Errors.First().ErrorMessage);
+        }
+
+        [Fact]
+        public async Task DeleteConfirmed_CompletedOrInConsultation_Blocked()
+        {
+            var (context, controller) = await CreateTestSetupAsync(TestPrincipalFactory.CreateReceptionist());
+
+            var completed = new Appointment
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                AppointmentDatetime = DateTime.UtcNow.AddHours(-2),
+                EndTime = DateTime.UtcNow.AddHours(-1).AddMinutes(45),
+                Status = AppointmentStatus.Completed,
+                ReasonForVisit = "Done",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            var active = new Appointment
+            {
+                PatientId = 101,
+                DoctorId = 10,
+                AppointmentDatetime = DateTime.UtcNow,
+                EndTime = DateTime.UtcNow.AddMinutes(15),
+                Status = AppointmentStatus.InConsultation,
+                ReasonForVisit = "In chamber",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Appointments.AddRange(completed, active);
+            await context.SaveChangesAsync();
+
+            Assert.IsType<RedirectToActionResult>(await controller.DeleteConfirmed(completed.Id));
+            Assert.NotNull(await context.Appointments.FindAsync(completed.Id));
+
+            Assert.IsType<RedirectToActionResult>(await controller.DeleteConfirmed(active.Id));
+            Assert.NotNull(await context.Appointments.FindAsync(active.Id));
+        }
+
+        [Fact]
+        public async Task GetDoctorDirectoryAsync_BulkQuery_ReturnsNextAvailableSlots()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var service = new DoctorScheduleService(context);
+
+            var directory = await service.GetDoctorDirectoryAsync();
+
+            Assert.NotEmpty(directory);
+            Assert.All(directory, d => Assert.NotNull(d.NextAvailableSlot));
         }
     }
 }

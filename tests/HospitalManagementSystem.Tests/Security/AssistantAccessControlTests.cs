@@ -112,8 +112,9 @@ namespace HospitalManagementSystem.Tests.Security
             var controller = new AppointmentsController(
                 context,
                 new TestHubContext<NotificationHub>(),
-                new TestServiceScopeFactory(),
-                NullLogger<AppointmentsController>.Instance);
+                NullLogger<AppointmentsController>.Instance,
+                new DoctorScheduleService(context),
+                new ArrivalSummaryQueue());
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAssistant(assistantId: 20, assignedDoctorId: 10));
 
             var result = await controller.SendIn(200);
@@ -210,8 +211,9 @@ namespace HospitalManagementSystem.Tests.Security
             var controller = new AppointmentsController(
                 context,
                 new TestHubContext<NotificationHub>(),
-                new TestServiceScopeFactory(),
-                NullLogger<AppointmentsController>.Instance);
+                NullLogger<AppointmentsController>.Instance,
+                new DoctorScheduleService(context),
+                new ArrivalSummaryQueue());
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAssistant(assistantId: 20, assignedDoctorId: 10));
 
             Assert.IsType<ForbidResult>(await controller.Edit(300));
@@ -228,8 +230,9 @@ namespace HospitalManagementSystem.Tests.Security
             var controller = new AppointmentsController(
                 context,
                 new TestHubContext<NotificationHub>(),
-                new TestServiceScopeFactory(),
-                NullLogger<AppointmentsController>.Instance);
+                NullLogger<AppointmentsController>.Instance,
+                new DoctorScheduleService(context),
+                new ArrivalSummaryQueue());
             var principal = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[]
             {
                 new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Role, "Assistant"),

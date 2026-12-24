@@ -65,7 +65,12 @@ namespace HospitalManagementSystem.Models
                 t.HasCheckConstraint("ck_bills_discount_lte_subtotal", "\"DiscountAmount\" <= \"SubtotalAmount\"");
             });
             modelBuilder.Entity<PaymentTransaction>().ToTable(t =>
-                t.HasCheckConstraint("ck_payment_transactions_amount_pos", "\"Amount\" > 0"));
+            {
+                t.HasCheckConstraint("ck_payment_transactions_amount_pos", "\"Amount\" > 0");
+                t.HasCheckConstraint("ck_payment_transactions_refund_has_ref", "\"TransactionType\" = 0 OR \"ReferenceTransactionId\" IS NOT NULL");
+                t.HasCheckConstraint("ck_payment_transactions_payment_no_ref", "\"TransactionType\" <> 0 OR \"ReferenceTransactionId\" IS NULL");
+                t.HasCheckConstraint("ck_payment_transactions_no_self_ref", "\"ReferenceTransactionId\" IS NULL OR \"ReferenceTransactionId\" <> \"Id\"");
+            });
             modelBuilder.Entity<BedTransfer>().ToTable(t =>
                 t.HasCheckConstraint("ck_bed_transfers_date_order", "\"EndDate\" IS NULL OR \"EndDate\" >= \"StartDate\""));
             modelBuilder.Entity<Appointment>().ToTable(t =>
@@ -319,6 +324,12 @@ namespace HospitalManagementSystem.Models
                 .HasOne(pt => pt.Bill)
                 .WithMany(b => b.PaymentTransactions)
                 .HasForeignKey(pt => pt.BillId)
+                .OnDelete(DeleteBehavior.Restrict);
+
+            modelBuilder.Entity<PaymentTransaction>()
+                .HasOne(pt => pt.ReferenceTransaction)
+                .WithMany()
+                .HasForeignKey(pt => pt.ReferenceTransactionId)
                 .OnDelete(DeleteBehavior.Restrict);
 
             // Filtered unique index: guarantees ledger idempotency for payment gateway transactions (bKash/card)

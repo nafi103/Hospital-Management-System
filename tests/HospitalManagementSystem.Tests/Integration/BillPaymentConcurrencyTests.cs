@@ -3,10 +3,12 @@ using System.Linq;
 using System.Threading.Tasks;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace HospitalManagementSystem.Tests.Integration
@@ -43,12 +45,19 @@ namespace HospitalManagementSystem.Tests.Integration
             return (context, bill);
         }
 
+        private static BillsController CreateBillsController(ApplicationDbContext context)
+        {
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            return new BillsController(context, billing, NullLogger<BillsController>.Instance);
+        }
+
         [Fact]
         public async Task Payment_ValidPartialPayment_AddsTransactionAndUpdatesPaidAmount()
         {
             var (context, bill) = await SetupBillAsync(subtotal: 1000m);
             var controller = ControllerTestHelper.SetupController(
-                new BillsController(context),
+                CreateBillsController(context),
                 TestPrincipalFactory.CreateReceptionist(cashierId: 30));
 
             var result = await controller.Payment(bill.Id, PaymentAmount: 400m, paymentMethod: "bKash", notes: "Trx12345");
@@ -75,7 +84,7 @@ namespace HospitalManagementSystem.Tests.Integration
         {
             var (context, bill) = await SetupBillAsync(subtotal: 1000m);
             var controller = ControllerTestHelper.SetupController(
-                new BillsController(context),
+                CreateBillsController(context),
                 TestPrincipalFactory.CreateReceptionist(cashierId: 30));
 
             // First partial payment: 600
@@ -103,7 +112,7 @@ namespace HospitalManagementSystem.Tests.Integration
         {
             var (context, bill) = await SetupBillAsync(subtotal: 500m);
             var controller = ControllerTestHelper.SetupController(
-                new BillsController(context),
+                CreateBillsController(context),
                 TestPrincipalFactory.CreateReceptionist(cashierId: 30));
 
             // Attempt to pay 600 on a 500 bill
@@ -128,7 +137,7 @@ namespace HospitalManagementSystem.Tests.Integration
         {
             var (context, bill) = await SetupBillAsync(subtotal: 500m);
             var controller = ControllerTestHelper.SetupController(
-                new BillsController(context),
+                CreateBillsController(context),
                 TestPrincipalFactory.CreateReceptionist(cashierId: 30));
 
             // First pay in full
@@ -150,7 +159,7 @@ namespace HospitalManagementSystem.Tests.Integration
         {
             var (context, bill) = await SetupBillAsync(subtotal: 500m);
             var controller = ControllerTestHelper.SetupController(
-                new BillsController(context),
+                CreateBillsController(context),
                 TestPrincipalFactory.CreateReceptionist(cashierId: 30));
 
             var result = await controller.Payment(bill.Id, PaymentAmount: -50m);

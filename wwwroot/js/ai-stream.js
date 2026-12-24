@@ -122,7 +122,10 @@ $(document).ready(function () {
                 if (!ok) throw new Error(data.error || "The AI service failed.");
 
                 return fetch("/AiReview/RenderSuggestion/" + data.suggestionId)
-                    .then(r => r.text())
+                    .then(r => {
+                        if (!r.ok) throw new Error("Failed to render suggestion (HTTP " + r.status + ").");
+                        return r.text();
+                    })
                     .then(html => {
                         placeholder.classList.add("d-none");
                         feed.classList.add("d-none");

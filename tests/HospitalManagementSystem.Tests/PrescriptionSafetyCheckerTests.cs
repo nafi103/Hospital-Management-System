@@ -375,5 +375,100 @@ public class PrescriptionSafetyCheckerTests
         Assert.Equal(SafetyWarningSeverity.Critical, ddiWarning.Severity);
         Assert.Contains("Hyperkalemia", ddiWarning.Message);
     }
+
+    [Fact]
+    public void AtcGraph_LosartanPotassium_DoesNotSelfCollideAsPotassiumSupplement()
+    {
+        var losartanK = new MedicineInfo(50, "Losart 50mg", "Losartan Potassium", "50mg", 100);
+        var nodes = AtcClassificationGraph.FindNodes(losartanK.GenericName);
+        Assert.DoesNotContain(nodes, n => n.Code == "A12BA01");
+        Assert.Contains(nodes, n => n.Code == "C09CA01");
+    }
+
+    [Fact]
+    public void AtcGraph_CombinationDrug_MultiIngredientDetectsSerotoninSyndrome()
+    {
+        var combo = new MedicineInfo(60, "Ultracet", "Paracetamol + Tramadol", "325mg", 100);
+        var sertraline = new MedicineInfo(61, "Zoloft 50mg", "Sertraline", "50mg", 100);
+
+        var warnings = PrescriptionSafetyChecker.Check(
+            patientIsChild: false,
+            allergies: [],
+            items: [
+                new SafetyCheckItem(combo.Id, 10, DoseUnit.Tablet),
+                new SafetyCheckItem(sertraline.Id, 30, DoseUnit.Tablet)
+            ],
+            allMedicines: [combo, sertraline]);
+
+        var ddi = Assert.Single(warnings, w => w.Category == "Drug-Drug Interaction");
+        Assert.Equal(SafetyWarningSeverity.Critical, ddi.Severity);
+        Assert.Contains("Serotonin", ddi.Message);
+    }
+
+    [Fact]
+    public void AtcGraph_NewCriticalDdis_WarfarinAndOpioidBenzodiazepine_AreDetected()
+    {
+        var warfarin = new MedicineInfo(70, "Coumadin 5mg", "Warfarin", "5mg", 100);
+        var aspirin = new MedicineInfo(71, "Ecosprin 75mg", "Aspirin", "75mg", 100);
+        var azithro = new MedicineInfo(72, "Zithromax 500mg", "Azithromycin", "500mg", 100);
+        var cipro = new MedicineInfo(73, "Cipro 500mg", "Ciprofloxacin", "500mg", 100);
+        var morphine = new MedicineInfo(74, "Morphine 10mg", "Morphine", "10mg", 100);
+        var diazepam = new MedicineInfo(75, "Valium 5mg", "Diazepam", "5mg", 100);
+
+        Assert.NotEmpty(AtcClassificationGraph.EvaluateInteraction(warfarin.Name, warfarin.GenericName, aspirin.Name, aspirin.GenericName));
+        Assert.NotEmpty(AtcClassificationGraph.EvaluateInteraction(warfarin.Name, warfarin.GenericName, azithro.Name, azithro.GenericName));
+        Assert.NotEmpty(AtcClassificationGraph.EvaluateInteraction(warfarin.Name, warfarin.GenericName, cipro.Name, cipro.GenericName));
+
+        var opioidBenzo = AtcClassificationGraph.EvaluateInteraction(morphine.Name, morphine.GenericName, diazepam.Name, diazepam.GenericName).ToList();
+        var critical = Assert.Single(opioidBenzo);
+        Assert.Equal(SafetyWarningSeverity.Critical, critical.Severity);
+        Assert.Contains("Respiratory Depression", critical.Message);
+    }
+
+    [Fact]
+    public void PediatricStrength_ParsesGramsAndDecimalsCorrectly()
+    {
+        // 1g == 1000mg (adult strength -> must warn for child)
+        var gramMed = new MedicineInfo(80, "Amox 1g", "Amoxicillin", "1g", 100);
+        var gramWarnings = PrescriptionSafetyChecker.Check(
+            patientIsChild: true,
+            allergies: [],
+            items: [new SafetyCheckItem(gramMed.Id, 10, DoseUnit.Tablet)],
+            allMedicines: [gramMed]);
+        Assert.Contains(gramWarnings, w => w.Category == "Pediatric Dose");
+
+        // 0.25mg Digoxin is < 5mg threshold (must not throw; parses decimal cleanly)
+        var decimalDigoxin = new MedicineInfo(81, "Digoxin 0.25mg", "Digoxin", "0.25mg", 100);
+        var decWarnings = PrescriptionSafetyChecker.Check(
+            patientIsChild: true,
+            allergies: [],
+            items: [new SafetyCheckItem(decimalDigoxin.Id, 10, DoseUnit.Tablet)],
+            allMedicines: [decimalDigoxin]);
+        Assert.DoesNotContain(decWarnings, w => w.Category == "Pediatric Dose");
+
+        // 500000mcg == 500mg (must warn for child)
+        var mcgMed = new MedicineInfo(82, "TestMed", "Paracetamol", "500000mcg", 100);
+        var mcgWarnings = PrescriptionSafetyChecker.Check(
+            patientIsChild: true,
+            allergies: [],
+            items: [new SafetyCheckItem(mcgMed.Id, 10, DoseUnit.Tablet)],
+            allMedicines: [mcgMed]);
+        Assert.Contains(mcgWarnings, w => w.Category == "Pediatric Dose");
+    }
+
+    [Fact]
+    public void AllergyConflict_WordBoundaryPreventsSubstringFalsePositive()
+    {
+        var allergies = new List<SafetyCheckAllergy> { new("Ace", null, AllergySeverity.Severe) };
+        var paracetamol = new MedicineInfo(90, "Acetaminophen 500mg", "Paracetamol", "500mg", 100);
+
+        var warnings = PrescriptionSafetyChecker.Check(
+            patientIsChild: false,
+            allergies: allergies,
+            items: [new SafetyCheckItem(paracetamol.Id, 10, DoseUnit.Tablet)],
+            allMedicines: [paracetamol]);
+
+        Assert.DoesNotContain(warnings, w => w.Category == "Allergy Conflict");
+    }
 }
 

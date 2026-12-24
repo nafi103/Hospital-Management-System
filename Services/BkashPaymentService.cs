@@ -4,6 +4,7 @@ using System.Net.Http;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
@@ -21,6 +22,7 @@ namespace HospitalManagementSystem.Services
         private readonly ILogger<BkashPaymentService> _logger;
 
         private const string TokenCacheKey = "Bkash_IdToken_Cache";
+        private static readonly SemaphoreSlim TokenLock = new(1, 1);
         private static readonly JsonSerializerOptions JsonOptions = new()
         {
             PropertyNameCaseInsensitive = true
@@ -45,28 +47,35 @@ namespace HospitalManagementSystem.Services
                 return cachedToken;
             }
 
-            var requestUrl = $"{_settings.BaseUrl.TrimEnd('/')}/tokenized/checkout/token/grant";
-            var requestBody = new BkashTokenRequest
-            {
-                AppKey = _settings.AppKey,
-                AppSecret = _settings.AppSecret
-            };
-
-            var request = new HttpRequestMessage(HttpMethod.Post, requestUrl)
-            {
-                Content = new StringContent(JsonSerializer.Serialize(requestBody, JsonOptions), Encoding.UTF8, "application/json")
-            };
-            request.Headers.Add("username", _settings.Username);
-            request.Headers.Add("password", _settings.Password);
-
+            await TokenLock.WaitAsync();
             try
             {
+                // Double-check after acquiring lock to prevent concurrent token-refresh stampede
+                if (_cache.TryGetValue(TokenCacheKey, out cachedToken) && !string.IsNullOrEmpty(cachedToken))
+                {
+                    return cachedToken;
+                }
+
+                var requestUrl = $"{_settings.BaseUrl.TrimEnd('/')}/tokenized/checkout/token/grant";
+                var requestBody = new BkashTokenRequest
+                {
+                    AppKey = _settings.AppKey,
+                    AppSecret = _settings.AppSecret
+                };
+
+                using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl)
+                {
+                    Content = new StringContent(JsonSerializer.Serialize(requestBody, JsonOptions), Encoding.UTF8, "application/json")
+                };
+                request.Headers.Add("username", _settings.Username);
+                request.Headers.Add("password", _settings.Password);
+
                 var response = await _httpClient.SendAsync(request);
                 var content = await response.Content.ReadAsStringAsync();
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogError("bKash GrantToken failed with HTTP {StatusCode}: {Content}", response.StatusCode, content);
+                    _logger.LogError("bKash GrantToken failed with HTTP {StatusCode} (body length {Length})", response.StatusCode, content.Length);
                     return null;
                 }
 
@@ -90,6 +99,10 @@ namespace HospitalManagementSystem.Services
             {
                 _logger.LogError(ex, "Exception occurred while calling bKash GrantTokenAsync");
                 return null;
+            }
+            finally
+            {
+                TokenLock.Release();
             }
         }
 
@@ -150,7 +163,7 @@ namespace HospitalManagementSystem.Services
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogError("bKash CreatePayment failed with HTTP {StatusCode}: {Content}", response.StatusCode, content);
+                    _logger.LogError("bKash CreatePayment failed with HTTP {StatusCode} (body length {Length})", response.StatusCode, content.Length);
                     return null;
                 }
 
@@ -211,16 +224,78 @@ namespace HospitalManagementSystem.Services
 
                 if (!response.IsSuccessStatusCode)
                 {
-                    _logger.LogError("bKash ExecutePayment failed with HTTP {StatusCode}: {Content}", response.StatusCode, content);
+                    _logger.LogError("bKash ExecutePayment failed with HTTP {StatusCode} (body length {Length})", response.StatusCode, content.Length);
                     return null;
                 }
 
                 var executeResponse = JsonSerializer.Deserialize<BkashExecutePaymentResponse>(content, JsonOptions);
                 return executeResponse;
             }
+            catch (Exception ex) when (ex is HttpRequestException || ex is TaskCanceledException)
+            {
+                // Timeout or transient network failure during Execute is ambiguous: bKash may
+                // have already debited the wallet. Reconcile via QueryPayment before giving up.
+                _logger.LogWarning(ex, "Ambiguous ExecutePayment outcome for PaymentId {PaymentId}; attempting QueryPayment reconciliation", paymentId);
+                return await QueryPaymentAsync(paymentId);
+            }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Exception occurred while calling bKash ExecutePaymentAsync for PaymentId {PaymentId}", paymentId);
+                return null;
+            }
+        }
+
+        public async Task<BkashExecutePaymentResponse?> QueryPaymentAsync(string paymentId)
+        {
+            var token = await GrantTokenAsync();
+            if (string.IsNullOrEmpty(token))
+            {
+                return null;
+            }
+
+            var requestUrl = $"{_settings.BaseUrl.TrimEnd('/')}/tokenized/checkout/payment/status";
+            var queryRequest = new BkashExecutePaymentRequest { PaymentID = paymentId };
+
+            using var request = new HttpRequestMessage(HttpMethod.Post, requestUrl)
+            {
+                Content = new StringContent(JsonSerializer.Serialize(queryRequest, JsonOptions), Encoding.UTF8, "application/json")
+            };
+            request.Headers.Add("Authorization", token);
+            request.Headers.Add("X-APP-Key", _settings.AppKey);
+
+            try
+            {
+                var response = await _httpClient.SendAsync(request);
+                var content = await response.Content.ReadAsStringAsync();
+
+                if (response.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                {
+                    _cache.Remove(TokenCacheKey);
+                    token = await GrantTokenAsync();
+                    if (string.IsNullOrEmpty(token)) return null;
+
+                    using var retryRequest = new HttpRequestMessage(HttpMethod.Post, requestUrl)
+                    {
+                        Content = new StringContent(JsonSerializer.Serialize(queryRequest, JsonOptions), Encoding.UTF8, "application/json")
+                    };
+                    retryRequest.Headers.Add("Authorization", token);
+                    retryRequest.Headers.Add("X-APP-Key", _settings.AppKey);
+
+                    response = await _httpClient.SendAsync(retryRequest);
+                    content = await response.Content.ReadAsStringAsync();
+                }
+
+                if (!response.IsSuccessStatusCode)
+                {
+                    _logger.LogError("bKash QueryPayment failed with HTTP {StatusCode} (body length {Length})", response.StatusCode, content.Length);
+                    return null;
+                }
+
+                return JsonSerializer.Deserialize<BkashExecutePaymentResponse>(content, JsonOptions);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Exception occurred while calling bKash QueryPaymentAsync for PaymentId {PaymentId}", paymentId);
                 return null;
             }
         }

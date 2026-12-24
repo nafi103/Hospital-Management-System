@@ -1,11 +1,11 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using Anthropic;
 using Anthropic.Exceptions;
 using Anthropic.Models.Messages;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using HospitalManagementSystem.Models;
 using AnthropicRole = Anthropic.Models.Messages.Role;
@@ -14,9 +14,9 @@ namespace HospitalManagementSystem.Services.Providers
 {
     public class AnthropicTextProvider : IAiTextProvider
     {
-        // AnthropicClient wraps its own HttpClient, so instances are cached per API key
-        // rather than rebuilt on every call - same pattern as the Gemini provider.
-        private static readonly ConcurrentDictionary<string, AnthropicClient> _clients = new();
+        // Bounded evicting client cache: reuses underlying HttpClients per API key
+        // while capping memory if keys are rotated frequently.
+        private static readonly MemoryCache _clients = new(new MemoryCacheOptions { SizeLimit = 16 });
 
         private readonly ILogger<AnthropicTextProvider> _logger;
 
@@ -27,8 +27,22 @@ namespace HospitalManagementSystem.Services.Providers
 
         public AiProviderType Type => AiProviderType.Anthropic;
 
-        private static AnthropicClient GetClient(string apiKey) =>
-            _clients.GetOrAdd(apiKey, key => new AnthropicClient { ApiKey = key });
+        private static AnthropicClient GetClient(string apiKey)
+        {
+            return _clients.GetOrCreate(apiKey, entry =>
+            {
+                entry.Size = 1;
+                entry.SlidingExpiration = TimeSpan.FromMinutes(30);
+                entry.RegisterPostEvictionCallback((_, value, _, _) =>
+                {
+                    if (value is IDisposable disposable)
+                    {
+                        disposable.Dispose();
+                    }
+                });
+                return new AnthropicClient { ApiKey = apiKey };
+            })!;
+        }
 
         public async IAsyncEnumerable<AiStreamChunk> StreamAsync(
             string apiKey, string modelId, string systemInstruction, string userContent,
@@ -38,7 +52,7 @@ namespace HospitalManagementSystem.Services.Providers
             var parameters = new MessageCreateParams
             {
                 Model = modelId,
-                MaxTokens = 64000,
+                MaxTokens = 4096,
                 System = systemInstruction,
                 Messages = [new() { Role = AnthropicRole.User, Content = userContent }]
             };
@@ -119,6 +133,9 @@ namespace HospitalManagementSystem.Services.Providers
             if (string.IsNullOrWhiteSpace(apiKey)) return (false, "API key is required.");
             if (string.IsNullOrWhiteSpace(modelId)) return (false, "Model ID is required.");
 
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(TimeSpan.FromSeconds(10));
+
             try
             {
                 var client = GetClient(apiKey);
@@ -129,7 +146,7 @@ namespace HospitalManagementSystem.Services.Providers
                     Messages = [new() { Role = AnthropicRole.User, Content = "ping" }]
                 };
 
-                await using var enumerator = client.Messages.CreateStreaming(parameters).GetAsyncEnumerator(ct);
+                await using var enumerator = client.Messages.CreateStreaming(parameters).GetAsyncEnumerator(timeoutCts.Token);
                 await enumerator.MoveNextAsync();
                 return (true, null);
             }

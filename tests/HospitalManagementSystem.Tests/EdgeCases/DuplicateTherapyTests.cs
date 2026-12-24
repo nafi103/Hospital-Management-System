@@ -5,10 +5,12 @@ using System.Text.Json;
 using System.Threading.Tasks;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace HospitalManagementSystem.Tests.EdgeCases
@@ -19,7 +21,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
         public async Task CheckSafety_DraftWithTwoSameGenerics_ReturnsDuplicateTherapyWarning()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Napa (Id: 1, Paracetamol) and Ace (Id: 2, Paracetamol)
@@ -41,7 +43,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
         public async Task Create_DuplicateTherapyWithoutOverrideReason_ReturnsValidationError()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             var prescription = new Prescription
@@ -70,7 +72,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
         public async Task Create_DuplicateTherapyWithOverrideReason_SavesPrescriptionAndLogsWarnings()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             var prescription = new Prescription
@@ -133,7 +135,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             context.Prescriptions.Add(dispensedPrescription);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Prescribing Napa (Id: 1, Paracetamol)
@@ -181,7 +183,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             context.Prescriptions.Add(expiredPrescription);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Prescribing Napa (Id: 1, Paracetamol)
@@ -199,11 +201,11 @@ namespace HospitalManagementSystem.Tests.EdgeCases
         }
 
         [Fact]
-        public async Task CheckSafety_PendingNonDispensedPrescription_DoesNotCountAsActiveMedication()
+        public async Task CheckSafety_PendingNonDispensedPrescription_CountsAsActiveMedication()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
 
-            // Created 2 days ago, but NOT Dispensed (still PendingPharmacy)
+            // Created 2 days ago, still PendingPharmacy — must still warn against duplicate/DDI prescriptions
             var pendingPrescription = new Prescription
             {
                 Id = 603,
@@ -226,7 +228,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             context.Prescriptions.Add(pendingPrescription);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Prescribing Napa (Id: 1, Paracetamol)
@@ -239,8 +241,8 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             Assert.NotNull(result);
 
             var json = JsonSerializer.Serialize(result.Value);
-            Assert.DoesNotContain("Duplicate Therapy", json);
-            Assert.DoesNotContain("Prescription #603", json);
+            Assert.Contains("Duplicate Therapy", json);
+            Assert.Contains("Prescription #603", json);
         }
 
         [Fact]
@@ -295,7 +297,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             context.Prescriptions.AddRange(prescriptionA, prescriptionB);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Check Napa (Paracetamol) -> Should conflict with #604
@@ -346,7 +348,7 @@ namespace HospitalManagementSystem.Tests.EdgeCases
             context.Prescriptions.Add(activePrescription);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
 
             // Prescribe Omeprazole (Medicine 3)

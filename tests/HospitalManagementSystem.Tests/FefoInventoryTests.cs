@@ -4,8 +4,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -14,10 +16,13 @@ namespace HospitalManagementSystem.Tests
 {
     public class FefoInventoryTests
     {
+        private static IPharmacyDispenseService CreatePharmacyService(ApplicationDbContext context) =>
+            new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+
         private async Task<(ApplicationDbContext Context, PrescriptionsController Controller)> CreateTestSetupAsync()
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, CreatePharmacyService(context));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePharmacist(pharmacistId: 35));
             return (context, controller);
         }
@@ -205,6 +210,80 @@ namespace HospitalManagementSystem.Tests
 
             Assert.False(fresh.IsExpired);
             Assert.False(fresh.IsNearExpiry);
+        }
+
+        [Fact]
+        public async Task ReceiveAndAdjustBatch_SynchronizesStockAndEnforcesBounds()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var service = CreatePharmacyService(context);
+
+            var med = new Medicine
+            {
+                Name = "Batch Managed Med",
+                GenericName = "Cetirizine",
+                StockQuantity = 0,
+                UnitPrice = 5m,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Medicines.Add(med);
+            await context.SaveChangesAsync();
+
+            var rx = await service.ReceiveBatchAsync(med.Id, "BAT-100", HospitalClock.Today.AddDays(60), 40);
+            Assert.True(rx.Succeeded);
+            Assert.Equal(40, (await context.Medicines.AsNoTracking().FirstAsync(m => m.Id == med.Id)).StockQuantity);
+
+            // Duplicate batch number rejected
+            var dup = await service.ReceiveBatchAsync(med.Id, "BAT-100", HospitalClock.Today.AddDays(90), 10);
+            Assert.False(dup.Succeeded);
+
+            // Expired batch intake rejected
+            var exp = await service.ReceiveBatchAsync(med.Id, "BAT-EXP", HospitalClock.Today, 10);
+            Assert.False(exp.Succeeded);
+
+            // Exceeding InitialQuantity rejected
+            var overAdj = await service.AdjustBatchAsync(rx.Value!.Id, 45, "Invalid increase");
+            Assert.False(overAdj.Succeeded);
+
+            // Valid shrinkage adjustment updates Medicine.StockQuantity
+            var adj = await service.AdjustBatchAsync(rx.Value.Id, 32, "8 units damaged");
+            Assert.True(adj.Succeeded);
+            Assert.Equal(32, (await context.Medicines.AsNoTracking().FirstAsync(m => m.Id == med.Id)).StockQuantity);
+        }
+
+        [Fact]
+        public async Task Discontinue_UnrelatedDoctor_ReturnsForbidden_CareTeamDoctorSucceeds()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var service = CreatePharmacyService(context);
+
+            var pres = new Prescription
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                Status = PrescriptionStatus.Dispensed,
+                DispensedAt = DateTime.UtcNow.AddDays(-1),
+                CreatedAt = DateTime.UtcNow.AddDays(-1),
+                UpdatedAt = DateTime.UtcNow.AddDays(-1)
+            };
+            context.Prescriptions.Add(pres);
+            await context.SaveChangesAsync();
+
+            // Unrelated doctor #999 (no appointments/admissions/records/prescriptions for patient 100)
+            var strangerCtrl = new PrescriptionsController(context, service);
+            ControllerTestHelper.SetupController(strangerCtrl, TestPrincipalFactory.CreateDoctor(doctorId: 999));
+            var forbidResult = await strangerCtrl.Discontinue(pres.Id, "Attempting unauthorized discontinue");
+            Assert.IsType<ForbidResult>(forbidResult);
+
+            // Prescribing doctor #10 succeeds
+            var ownerCtrl = new PrescriptionsController(context, service);
+            ControllerTestHelper.SetupController(ownerCtrl, TestPrincipalFactory.CreateDoctor(doctorId: 10));
+            var okResult = await ownerCtrl.Discontinue(pres.Id, "Therapy complete");
+            Assert.IsType<RedirectToActionResult>(okResult);
+
+            var updated = await context.Prescriptions.AsNoTracking().FirstAsync(p => p.Id == pres.Id);
+            Assert.Equal(PrescriptionStatus.Discontinued, updated.Status);
         }
     }
 }

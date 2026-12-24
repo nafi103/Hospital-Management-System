@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
@@ -182,7 +183,7 @@ namespace HospitalManagementSystem.Tests.Security
             context.Prescriptions.Add(presB);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             // Patient A is logged in
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: patientA.Uhid));
 
@@ -215,7 +216,7 @@ namespace HospitalManagementSystem.Tests.Security
             context.Prescriptions.Add(presA);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: patientA.Uhid));
 
             // Act: Patient A prints own prescription
@@ -257,7 +258,7 @@ namespace HospitalManagementSystem.Tests.Security
             context.Prescriptions.Add(childRx);
             await context.SaveChangesAsync();
 
-            var controller = new PrescriptionsController(context);
+            var controller = new PrescriptionsController(context, new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: patientA.Uhid));
 
             var result = await controller.Print(503);

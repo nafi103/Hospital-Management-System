@@ -52,99 +52,24 @@ namespace HospitalManagementSystem.Services
             }
 
             var booked = await query
-                .Select(a => new { a.AppointmentDatetime, a.EndTime })
+                .Select(a => new Interval(a.AppointmentDatetime, a.EndTime))
                 .ToListAsync(ct);
 
-            var bookedOperations = await _context.Operations
+            var opLowerBoundUtc = dayStartUtc.AddHours(-2);
+            var rawOps = await _context.Operations
                 .AsNoTracking()
                 .Where(o => o.SurgeonId == doctorId
                          && o.Status != OperationStatus.Completed
                          && o.OperationDatetime < dayEndUtc
-                         && o.OperationDatetime.AddHours(2) > dayStartUtc)
-                .Select(o => new { o.OperationDatetime, EndTime = o.OperationDatetime.AddHours(2) })
+                         && (o.EndTime != null ? o.EndTime > dayStartUtc : o.OperationDatetime > opLowerBoundUtc))
+                .Select(o => new { o.OperationDatetime, o.EndTime })
                 .ToListAsync(ct);
 
-            var morningSlots = new List<AvailableSlotDto>();
-            var afternoonSlots = new List<AvailableSlotDto>();
-            var nowUtc = DateTime.UtcNow;
-            int totalAvailable = 0;
+            var bookedOperations = rawOps
+                .Select(o => new Interval(o.OperationDatetime, o.EndTime ?? o.OperationDatetime.AddHours(2)))
+                .ToList();
 
-            // Generate slots from 09:00 to 17:00
-            for (int hour = StartHour; hour < EndHour; hour++)
-            {
-                for (int minute = 0; minute < 60; minute += SlotDurationMinutes)
-                {
-                    var slotStartLocal = localDateOnly.AddHours(hour).AddMinutes(minute);
-                    var slotEndLocal = slotStartLocal.AddMinutes(SlotDurationMinutes);
-
-                    var slotStartUtc = TimeZoneInfo.ConvertTimeToUtc(
-                        DateTime.SpecifyKind(slotStartLocal, DateTimeKind.Unspecified),
-                        HospitalClock.TimeZone);
-                    var slotEndUtc = slotStartUtc.AddMinutes(SlotDurationMinutes);
-
-                    bool isAvailable = true;
-                    string? reason = null;
-
-                    // Lead-time check: Same-day slot starting within 15 mins of now is unavailable
-                    if (slotStartUtc <= nowUtc.AddMinutes(15))
-                    {
-                        isAvailable = false;
-                        reason = "Past slot";
-                    }
-                    else
-                    {
-                        // Overlapping conflict check: (AppointmentDatetime < slotEndUtc && EndTime > slotStartUtc)
-                        var conflict = booked.Any(b => b.AppointmentDatetime < slotEndUtc && b.EndTime > slotStartUtc);
-                        var surgeryConflict = bookedOperations.Any(o => o.OperationDatetime < slotEndUtc && o.EndTime > slotStartUtc);
-
-                        if (conflict)
-                        {
-                            isAvailable = false;
-                            reason = "Booked";
-                        }
-                        else if (surgeryConflict)
-                        {
-                            isAvailable = false;
-                            reason = "In Surgery";
-                        }
-                    }
-
-                    if (isAvailable)
-                    {
-                        totalAvailable++;
-                    }
-
-                    var shift = hour < 13 ? "Morning" : "Afternoon";
-                    var slotDto = new AvailableSlotDto
-                    {
-                        TimeDisplay = slotStartLocal.ToString("hh:mm tt", CultureInfo.InvariantCulture),
-                        SlotStartUtc = slotStartUtc,
-                        SlotEndUtc = slotEndUtc,
-                        IsAvailable = isAvailable,
-                        ConflictReason = reason,
-                        Shift = shift
-                    };
-
-                    if (shift == "Morning")
-                    {
-                        morningSlots.Add(slotDto);
-                    }
-                    else
-                    {
-                        afternoonSlots.Add(slotDto);
-                    }
-                }
-            }
-
-            return new DailySlotsResponseDto
-            {
-                Date = localDateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
-                DoctorId = doctorId,
-                DoctorName = doctorName,
-                MorningSlots = morningSlots,
-                AfternoonSlots = afternoonSlots,
-                TotalAvailable = totalAvailable
-            };
+            return BuildDailySlots(doctorId, doctorName, localDateOnly, booked, bookedOperations, DateTime.UtcNow);
         }
 
         public async Task<bool> CheckDoctorCollisionAsync(
@@ -172,13 +97,14 @@ namespace HospitalManagementSystem.Services
                 return true;
             }
 
-            // Cross-check surgical operations: prevent booking an outpatient clinic slot while scheduled in OT
+            // Sargable surgical overlap check: prevents booking an outpatient slot while in OT
+            var opLowerBoundUtc = startUtc.AddHours(-2);
             return await _context.Operations
                 .AsNoTracking()
                 .Where(o => o.SurgeonId == doctorId
                          && o.Status != OperationStatus.Completed
                          && o.OperationDatetime < endUtc
-                         && o.OperationDatetime.AddHours(2) > startUtc)
+                         && (o.EndTime != null ? o.EndTime > startUtc : o.OperationDatetime > opLowerBoundUtc))
                 .AnyAsync(ct);
         }
 
@@ -208,23 +134,34 @@ namespace HospitalManagementSystem.Services
         public async Task<DateTime?> GetNextAvailableSlotAsync(int doctorId, CancellationToken ct = default)
         {
             var today = HospitalClock.Today;
+            var windowStartUtc = HospitalClock.GetStartOfDayUtc(today);
+            var windowEndUtc = HospitalClock.GetEndOfDayUtc(today.AddDays(13));
+            var opLowerBoundUtc = windowStartUtc.AddHours(-2);
 
-            // Search the next 14 calendar days
-            for (int i = 0; i < 14; i++)
-            {
-                var targetDate = today.AddDays(i);
-                var dailySlots = await GetDailySlotsAsync(doctorId, targetDate, null, ct);
+            var appointments = await _context.Appointments
+                .AsNoTracking()
+                .Where(a => a.DoctorId == doctorId
+                         && a.Status != AppointmentStatus.Cancelled
+                         && a.Status != AppointmentStatus.Completed
+                         && a.AppointmentDatetime < windowEndUtc
+                         && a.EndTime > windowStartUtc)
+                .Select(a => new Interval(a.AppointmentDatetime, a.EndTime))
+                .ToListAsync(ct);
 
-                var firstAvailable = dailySlots.MorningSlots.Concat(dailySlots.AfternoonSlots)
-                    .FirstOrDefault(s => s.IsAvailable);
+            var rawOps = await _context.Operations
+                .AsNoTracking()
+                .Where(o => o.SurgeonId == doctorId
+                         && o.Status != OperationStatus.Completed
+                         && o.OperationDatetime < windowEndUtc
+                         && (o.EndTime != null ? o.EndTime > windowStartUtc : o.OperationDatetime > opLowerBoundUtc))
+                .Select(o => new { o.OperationDatetime, o.EndTime })
+                .ToListAsync(ct);
 
-                if (firstAvailable != null)
-                {
-                    return firstAvailable.SlotStartUtc;
-                }
-            }
+            var operations = rawOps
+                .Select(o => new Interval(o.OperationDatetime, o.EndTime ?? o.OperationDatetime.AddHours(2)))
+                .ToList();
 
-            return null;
+            return FindFirstAvailableSlotInMemory(today, appointments, operations, DateTime.UtcNow);
         }
 
         public async Task<List<DoctorDirectoryItemViewModel>> GetDoctorDirectoryAsync(
@@ -254,16 +191,60 @@ namespace HospitalManagementSystem.Services
                 .OrderBy(u => u.FullName)
                 .ToListAsync(ct);
 
-            var result = new List<DoctorDirectoryItemViewModel>();
+            if (doctors.Count == 0)
+            {
+                return new List<DoctorDirectoryItemViewModel>();
+            }
+
+            var doctorIds = doctors.Select(d => d.Id).ToList();
+            var today = HospitalClock.Today;
+            var windowStartUtc = HospitalClock.GetStartOfDayUtc(today);
+            var windowEndUtc = HospitalClock.GetEndOfDayUtc(today.AddDays(13));
+            var opLowerBoundUtc = windowStartUtc.AddHours(-2);
+            var nowUtc = DateTime.UtcNow;
+
+            // Bulk query 1: all active appointments for all listed doctors over the next 14 days
+            var allAppointments = await _context.Appointments
+                .AsNoTracking()
+                .Where(a => doctorIds.Contains(a.DoctorId)
+                         && a.Status != AppointmentStatus.Cancelled
+                         && a.Status != AppointmentStatus.Completed
+                         && a.AppointmentDatetime < windowEndUtc
+                         && a.EndTime > windowStartUtc)
+                .Select(a => new { a.DoctorId, a.AppointmentDatetime, a.EndTime })
+                .ToListAsync(ct);
+
+            // Bulk query 2: all active operations for all listed doctors over the next 14 days
+            var allOperations = await _context.Operations
+                .AsNoTracking()
+                .Where(o => doctorIds.Contains(o.SurgeonId)
+                         && o.Status != OperationStatus.Completed
+                         && o.OperationDatetime < windowEndUtc
+                         && (o.EndTime != null ? o.EndTime > windowStartUtc : o.OperationDatetime > opLowerBoundUtc))
+                .Select(o => new { o.SurgeonId, o.OperationDatetime, o.EndTime })
+                .ToListAsync(ct);
+
+            var apptsByDoctor = allAppointments
+                .GroupBy(a => a.DoctorId)
+                .ToDictionary(g => g.Key, g => g.Select(x => new Interval(x.AppointmentDatetime, x.EndTime)).ToList());
+
+            var opsByDoctor = allOperations
+                .GroupBy(o => o.SurgeonId)
+                .ToDictionary(g => g.Key, g => g.Select(x => new Interval(x.OperationDatetime, x.EndTime ?? x.OperationDatetime.AddHours(2))).ToList());
+
+            var result = new List<DoctorDirectoryItemViewModel>(doctors.Count);
             foreach (var doc in doctors)
             {
-                var nextSlot = await GetNextAvailableSlotAsync(doc.Id, ct);
+                var docAppts = apptsByDoctor.GetValueOrDefault(doc.Id) ?? EmptyIntervals;
+                var docOps = opsByDoctor.GetValueOrDefault(doc.Id) ?? EmptyIntervals;
+                var nextSlot = FindFirstAvailableSlotInMemory(today, docAppts, docOps, nowUtc);
+
                 string? nextSlotDisplay = null;
                 if (nextSlot.HasValue)
                 {
                     var localTime = nextSlot.Value.ToHospitalTime();
-                    var isToday = localTime.Date == HospitalClock.Today;
-                    var isTomorrow = localTime.Date == HospitalClock.Today.AddDays(1);
+                    var isToday = localTime.Date == today;
+                    var isTomorrow = localTime.Date == today.AddDays(1);
 
                     var dayPrefix = isToday ? "Today" : isTomorrow ? "Tomorrow" : localTime.ToString("ddd, MMM dd");
                     nextSlotDisplay = $"{dayPrefix} at {localTime:hh:mm tt}";
@@ -280,6 +261,122 @@ namespace HospitalManagementSystem.Services
             }
 
             return result;
+        }
+
+        private readonly record struct Interval(DateTime StartUtc, DateTime EndUtc);
+        private static readonly List<Interval> EmptyIntervals = new();
+
+        private static DateTime? FindFirstAvailableSlotInMemory(
+            DateTime todayLocal,
+            List<Interval> bookedAppointments,
+            List<Interval> bookedOperations,
+            DateTime nowUtc)
+        {
+            var leadCutoffUtc = nowUtc.AddMinutes(15);
+
+            for (int dayOffset = 0; dayOffset < 14; dayOffset++)
+            {
+                var localDateOnly = todayLocal.AddDays(dayOffset);
+                for (int hour = StartHour; hour < EndHour; hour++)
+                {
+                    for (int minute = 0; minute < 60; minute += SlotDurationMinutes)
+                    {
+                        var slotStartLocal = localDateOnly.AddHours(hour).AddMinutes(minute);
+                        var slotStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                            DateTime.SpecifyKind(slotStartLocal, DateTimeKind.Unspecified),
+                            HospitalClock.TimeZone);
+                        if (slotStartUtc <= leadCutoffUtc) continue;
+
+                        var slotEndUtc = slotStartUtc.AddMinutes(SlotDurationMinutes);
+                        var hasApptConflict = bookedAppointments.Any(b => b.StartUtc < slotEndUtc && b.EndUtc > slotStartUtc);
+                        if (hasApptConflict) continue;
+
+                        var hasOpConflict = bookedOperations.Any(o => o.StartUtc < slotEndUtc && o.EndUtc > slotStartUtc);
+                        if (!hasOpConflict)
+                        {
+                            return slotStartUtc;
+                        }
+                    }
+                }
+            }
+
+            return null;
+        }
+
+        private static DailySlotsResponseDto BuildDailySlots(
+            int doctorId,
+            string doctorName,
+            DateTime localDateOnly,
+            List<Interval> booked,
+            List<Interval> bookedOperations,
+            DateTime nowUtc)
+        {
+            var morningSlots = new List<AvailableSlotDto>();
+            var afternoonSlots = new List<AvailableSlotDto>();
+            var leadCutoffUtc = nowUtc.AddMinutes(15);
+            int totalAvailable = 0;
+
+            for (int hour = StartHour; hour < EndHour; hour++)
+            {
+                for (int minute = 0; minute < 60; minute += SlotDurationMinutes)
+                {
+                    var slotStartLocal = localDateOnly.AddHours(hour).AddMinutes(minute);
+                    var slotStartUtc = TimeZoneInfo.ConvertTimeToUtc(
+                        DateTime.SpecifyKind(slotStartLocal, DateTimeKind.Unspecified),
+                        HospitalClock.TimeZone);
+                    var slotEndUtc = slotStartUtc.AddMinutes(SlotDurationMinutes);
+
+                    bool isAvailable = true;
+                    string? reason = null;
+
+                    if (slotStartUtc <= leadCutoffUtc)
+                    {
+                        isAvailable = false;
+                        reason = "Past slot";
+                    }
+                    else if (booked.Any(b => b.StartUtc < slotEndUtc && b.EndUtc > slotStartUtc))
+                    {
+                        isAvailable = false;
+                        reason = "Booked";
+                    }
+                    else if (bookedOperations.Any(o => o.StartUtc < slotEndUtc && o.EndUtc > slotStartUtc))
+                    {
+                        isAvailable = false;
+                        reason = "In Surgery";
+                    }
+
+                    if (isAvailable)
+                    {
+                        totalAvailable++;
+                    }
+
+                    var shift = hour < 13 ? "Morning" : "Afternoon";
+                    var slotDto = new AvailableSlotDto
+                    {
+                        TimeDisplay = slotStartLocal.ToString("hh:mm tt", CultureInfo.InvariantCulture),
+                        SlotStartUtc = slotStartUtc,
+                        SlotEndUtc = slotEndUtc,
+                        IsAvailable = isAvailable,
+                        ConflictReason = reason,
+                        Shift = shift
+                    };
+
+                    if (shift == "Morning")
+                        morningSlots.Add(slotDto);
+                    else
+                        afternoonSlots.Add(slotDto);
+                }
+            }
+
+            return new DailySlotsResponseDto
+            {
+                Date = localDateOnly.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                DoctorId = doctorId,
+                DoctorName = doctorName,
+                MorningSlots = morningSlots,
+                AfternoonSlots = afternoonSlots,
+                TotalAvailable = totalAvailable
+            };
         }
     }
 }

@@ -146,5 +146,91 @@ namespace HospitalManagementSystem.Tests
             Assert.False(delta.IsRapidDeterioration);
             Assert.Contains("stable", delta.Message, StringComparison.OrdinalIgnoreCase);
         }
+
+        [Fact]
+        public async Task GetDoctorQueueAsync_ExcludesInConsultationAndAppliesIsPediatricGate()
+        {
+            var options = new DbContextOptionsBuilder<ApplicationDbContext>()
+                .UseInMemoryDatabase(databaseName: Guid.NewGuid().ToString())
+                .Options;
+
+            using var context = new ApplicationDbContext(options);
+            var service = new AcuityQueueService(context, _hubContext);
+
+            var minor = new Patient
+            {
+                Id = 1,
+                Uhid = "PT-MIN",
+                FullName = "Minor Patient",
+                Gender = "M",
+                BloodGroup = "O+",
+                DateOfBirth = HospitalClock.Today.AddYears(-12),
+                IsChild = false, // IsPediatric must still return true based on DOB!
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            var adult = new Patient
+            {
+                Id = 2,
+                Uhid = "PT-AD",
+                FullName = "Adult Patient",
+                Gender = "F",
+                BloodGroup = "A+",
+                DateOfBirth = HospitalClock.Today.AddYears(-40),
+                IsChild = false,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Patients.AddRange(minor, adult);
+
+            var slotUtc = HospitalClock.GetStartOfDayUtc(HospitalClock.Today).AddHours(10);
+            context.Appointments.AddRange(
+                new Appointment
+                {
+                    Id = 10,
+                    PatientId = minor.Id,
+                    DoctorId = 5,
+                    AppointmentDatetime = slotUtc,
+                    EndTime = slotUtc.AddMinutes(15),
+                    Status = AppointmentStatus.Scheduled,
+                    ReasonForVisit = "Fever",
+                    CreatedAt = slotUtc,
+                    UpdatedAt = slotUtc
+                },
+                new Appointment
+                {
+                    Id = 11,
+                    PatientId = adult.Id,
+                    DoctorId = 5,
+                    AppointmentDatetime = slotUtc.AddMinutes(15),
+                    EndTime = slotUtc.AddMinutes(30),
+                    Status = AppointmentStatus.InConsultation, // Must be excluded from waiting queue!
+                    ReasonForVisit = "Active visit",
+                    CreatedAt = slotUtc,
+                    UpdatedAt = slotUtc
+                });
+
+            context.PatientVitals.Add(new PatientVital
+            {
+                PatientId = minor.Id,
+                AppointmentId = 10,
+                RespiratoryRate = 30, // high adult NEWS2 if gate failed
+                Spo2 = 90,
+                Temperature = 39.5m,
+                SystolicBp = 85,
+                HeartRate = 135,
+                Consciousness = ConsciousnessLevel.Alert,
+                CreatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var queue = await service.GetDoctorQueueAsync(5);
+
+            var single = Assert.Single(queue);
+            Assert.Equal(10, single.AppointmentId);
+            Assert.Equal(1, single.QueueRank);
+            Assert.Equal(0, single.EstimatedWaitMinutes);
+            Assert.Equal(0, single.News2Score); // IsPediatric gated adult NEWS2!
+        }
     }
 }

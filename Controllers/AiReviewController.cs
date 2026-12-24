@@ -61,7 +61,11 @@ namespace HospitalManagementSystem.Controllers
 
             try
             {
-                var suggestion = await _aiService.GenerateCaseSummaryAsync(patientId, userId.Value, streamId);
+                var suggestion = await _aiService.GenerateCaseSummaryAsync(
+                    patientId,
+                    userId.Value,
+                    streamId,
+                    HttpContext?.RequestAborted ?? default);
                 return Json(new { suggestionId = suggestion.Id });
             }
             catch (ClinicalAiException ex)
@@ -112,7 +116,11 @@ namespace HospitalManagementSystem.Controllers
 
             try
             {
-                var suggestion = await _aiService.GeneratePatientInstructionsAsync(prescriptionId, userId.Value, streamId);
+                var suggestion = await _aiService.GeneratePatientInstructionsAsync(
+                    prescriptionId,
+                    userId.Value,
+                    streamId,
+                    HttpContext?.RequestAborted ?? default);
                 return Json(new { suggestionId = suggestion.Id });
             }
             catch (ClinicalAiException ex)

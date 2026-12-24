@@ -5,6 +5,7 @@ using System.Security.Claims;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Hubs;
 using HospitalManagementSystem.Models;
@@ -23,10 +24,12 @@ namespace HospitalManagementSystem.Tests.Integration
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
             var hubContext = new TestHubContext<NotificationHub>();
 
-            var dashboardCtrl = new DoctorDashboardController(context, hubContext);
+            var consultation = new ConsultationService(context, hubContext, NullLogger<ConsultationService>.Instance);
+            var dashboardCtrl = new DoctorDashboardController(context, hubContext, consultation);
             ControllerTestHelper.SetupController(dashboardCtrl, TestPrincipalFactory.CreateDoctor(doctorId));
 
-            var prescriptionsCtrl = new PrescriptionsController(context);
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var prescriptionsCtrl = new PrescriptionsController(context, pharmacy);
             ControllerTestHelper.SetupController(prescriptionsCtrl, TestPrincipalFactory.CreateDoctor(doctorId));
 
             return (context, dashboardCtrl, prescriptionsCtrl);

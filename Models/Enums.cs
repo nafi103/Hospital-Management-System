@@ -40,6 +40,13 @@ namespace HospitalManagementSystem.Models
         Paid
     }
 
+    public enum PaymentTransactionType
+    {
+        Payment = 0,
+        Refund = 1,
+        Reversal = 2
+    }
+
     public enum BedCategory
     {
         ICU,

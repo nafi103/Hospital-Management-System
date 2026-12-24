@@ -106,10 +106,10 @@ namespace HospitalManagementSystem.Controllers
 
             if (ModelState.IsValid)
             {
-                var isChild = appointment.Patient?.IsChild == true;
+                var isPediatric = appointment.Patient?.IsPediatric == true;
                 News2Calculator.Result? news2Result = null;
 
-                if (isChild)
+                if (isPediatric)
                 {
                     // Pediatric safety gate: Adult NEWS2 scoring is clinically invalid for minors.
                     // Triage priority is withheld from automated NEWS2 scoring to prevent dangerous misclassification.
@@ -133,7 +133,7 @@ namespace HospitalManagementSystem.Controllers
                 _context.PatientVitals.Add(vital);
                 await _context.SaveChangesAsync();
 
-                if (!isChild && _acuityService != null)
+                if (!isPediatric && _acuityService != null)
                 {
                     var pastVitals = await _context.PatientVitals
                         .Where(v => v.PatientId == vital.PatientId && v.Id != vital.Id)
@@ -163,7 +163,7 @@ namespace HospitalManagementSystem.Controllers
                     await _acuityService.BroadcastQueueUpdateAsync(appointment.DoctorId);
                 }
 
-                if (isChild)
+                if (isPediatric)
                 {
                     TempData["SuccessMessage"] = "Vitals recorded for pediatric patient. Adult NEWS2 triage score withheld (requires clinician evaluation).";
                 }

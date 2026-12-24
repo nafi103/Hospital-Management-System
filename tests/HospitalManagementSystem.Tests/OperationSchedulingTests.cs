@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Models.ViewModels;
@@ -19,7 +20,8 @@ namespace HospitalManagementSystem.Tests
         {
             var context = await TestDbContextFactory.CreateSeededDbContextAsync();
             var scheduleService = new DoctorScheduleService(context);
-            var controller = new OperationsController(context, scheduleService);
+            var opService = new OperationSchedulingService(context, scheduleService, NullLogger<OperationSchedulingService>.Instance);
+            var controller = new OperationsController(context, opService);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
             return (context, controller, scheduleService);
         }
@@ -268,6 +270,109 @@ namespace HospitalManagementSystem.Tests
 
             var updated2 = await context.Operations.AsNoTracking().FirstAsync(o => o.Id == op.Id);
             Assert.Equal(OperationStatus.Completed, updated2.Status);
+
+            // Backward transition Completed -> Scheduled must be rejected
+            var backward = await controller.UpdateStatus(op.Id, OperationStatus.Scheduled);
+            Assert.IsType<RedirectToActionResult>(backward);
+            Assert.Contains("Invalid status transition", controller.TempData["ErrorMessage"]?.ToString());
+            Assert.Equal(OperationStatus.Completed, (await context.Operations.AsNoTracking().FirstAsync(o => o.Id == op.Id)).Status);
+        }
+
+        [Fact]
+        public async Task Create_NonDoctorSurgeon_RejectedWithValidationError()
+        {
+            var (context, controller, _) = await CreateTestSetupAsync();
+            var patient = await context.Patients.FirstAsync();
+            var adminUser = new User
+            {
+                Id = 900,
+                RoleId = 1,
+                Username = "admin_test_op",
+                FullName = "Admin User",
+                Category = "Management",
+                Password = "x",
+                PasswordHash = "x",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Users.Add(adminUser);
+            await context.SaveChangesAsync();
+            var recoveryBed = await context.Beds.FirstAsync(b => b.Category == BedCategory.Cabin);
+
+            var model = new OperationCreateViewModel
+            {
+                PatientId = patient.Id,
+                SurgeonId = adminUser.Id,
+                OtRoom = "OT-1 (General Surgery)",
+                OperationDatetime = DateTime.UtcNow.Date.AddDays(7).AddHours(10),
+                RecoveryBedId = recoveryBed.Id,
+                ProcedureFee = 18000m,
+                PreparationChecklist = "Check"
+            };
+
+            var result = await controller.Create(model);
+
+            Assert.IsType<ViewResult>(result);
+            Assert.True(controller.ModelState.ContainsKey("SurgeonId"));
+            Assert.Contains("Doctor role", controller.ModelState["SurgeonId"]!.Errors.First().ErrorMessage);
+        }
+
+        [Fact]
+        public async Task Create_AlreadyBeddedPatient_DoesNotCreateSecondOpenBedTransfer()
+        {
+            var (context, controller, _) = await CreateTestSetupAsync();
+            var patient = await context.Patients.FirstAsync();
+            var doctor = await context.Users.FirstAsync(u => u.RoleId == 2);
+            var currentBed = new Bed
+            {
+                BedNumber = "ICU-OP-TEST",
+                Category = BedCategory.ICU,
+                DailyRate = 5000m,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Beds.Add(currentBed);
+            await context.SaveChangesAsync();
+            var recoveryBed = await context.Beds.FirstAsync(b => b.Category == BedCategory.Cabin);
+
+            var admission = new Admission
+            {
+                PatientId = patient.Id,
+                AdmittingDoctorId = doctor.Id,
+                AdmissionDate = DateTime.UtcNow.AddDays(-1),
+                CreatedAt = DateTime.UtcNow.AddDays(-1),
+                UpdatedAt = DateTime.UtcNow.AddDays(-1),
+                BedTransfers = new System.Collections.Generic.List<BedTransfer>
+                {
+                    new() { BedId = currentBed.Id, StartDate = DateTime.UtcNow.AddDays(-1), EndDate = null }
+                }
+            };
+            context.Admissions.Add(admission);
+            await context.SaveChangesAsync();
+
+            var opTime = DateTime.UtcNow.Date.AddDays(8).AddHours(9);
+            var model = new OperationCreateViewModel
+            {
+                PatientId = patient.Id,
+                SurgeonId = doctor.Id,
+                OtRoom = "OT-1 (General Surgery)",
+                OperationDatetime = opTime,
+                RecoveryBedId = recoveryBed.Id,
+                ProcedureFee = 25000m,
+                PreparationChecklist = "Pre-op done"
+            };
+
+            var result = await controller.Create(model);
+            Assert.IsType<RedirectToActionResult>(result);
+
+            var openTransfers = await context.BedTransfers.Where(bt => bt.AdmissionId == admission.Id && bt.EndDate == null).ToListAsync();
+            Assert.Single(openTransfers); // Never creates a 2nd open BedTransfer!
+
+            var op = await context.Operations.FirstAsync(o => o.PatientId == patient.Id);
+            Assert.Equal(admission.Id, op.AdmissionId);
+            Assert.Equal(recoveryBed.Id, op.ReservedRecoveryBedId);
+            Assert.Equal(25000m, op.ProcedureFee);
+            Assert.Equal(opTime.AddHours(2), op.EndTime);
         }
     }
 }

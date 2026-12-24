@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
@@ -25,6 +26,8 @@ namespace HospitalManagementSystem.Controllers
     [Authorize(Roles = "Admin")]
     public class AiProviderSettingsController : Controller
     {
+        private static readonly Regex ValidModelIdRegex = new(@"^[a-zA-Z0-9][a-zA-Z0-9._:/-]{1,127}$", RegexOptions.Compiled);
+
         // Suggested defaults shown as placeholder text when a provider has never been
         // configured - purely a UI convenience, not read anywhere else.
         private static readonly Dictionary<AiProviderType, string> DefaultModelSuggestion = new()
@@ -87,9 +90,9 @@ namespace HospitalManagementSystem.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Save(AiProviderType provider, string? apiKey, string modelId, bool isEnabled)
         {
-            if (string.IsNullOrWhiteSpace(modelId))
+            if (string.IsNullOrWhiteSpace(modelId) || !ValidModelIdRegex.IsMatch(modelId.Trim()))
             {
-                TempData["ErrorMessage"] = "Model id is required.";
+                TempData["ErrorMessage"] = "Invalid model id format. Use letters, digits, dots, slashes, colons, or hyphens only.";
                 return RedirectToAction(nameof(Index));
             }
 
@@ -163,9 +166,9 @@ namespace HospitalManagementSystem.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Test(AiProviderType provider, string? apiKey, string modelId)
         {
-            if (string.IsNullOrWhiteSpace(modelId))
+            if (string.IsNullOrWhiteSpace(modelId) || !ValidModelIdRegex.IsMatch(modelId.Trim()))
             {
-                TempData["ErrorMessage"] = "Model id is required to test connectivity.";
+                TempData["ErrorMessage"] = "Invalid model id format.";
                 return RedirectToAction(nameof(Index));
             }
 
@@ -238,26 +241,38 @@ namespace HospitalManagementSystem.Controllers
 
         private async Task SwapWithNeighborAsync(int id, bool moveUp)
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
             var ordered = await _context.AiProviderSettings.OrderBy(s => s.Priority).ToListAsync();
             var index = ordered.FindIndex(s => s.Id == id);
-            if (index < 0) return;
+            if (index < 0)
+            {
+                await transaction.RollbackAsync();
+                return;
+            }
 
             var neighborIndex = moveUp ? index - 1 : index + 1;
-            if (neighborIndex < 0 || neighborIndex >= ordered.Count) return;
+            if (neighborIndex < 0 || neighborIndex >= ordered.Count)
+            {
+                await transaction.RollbackAsync();
+                return;
+            }
 
             (ordered[index].Priority, ordered[neighborIndex].Priority) = (ordered[neighborIndex].Priority, ordered[index].Priority);
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
         }
 
         // Closes any gap left by a removal so priorities stay a clean 0,1,2,... sequence.
         private async Task NormalizePrioritiesAsync()
         {
+            await using var transaction = await _context.Database.BeginTransactionAsync();
             var ordered = await _context.AiProviderSettings.OrderBy(s => s.Priority).ToListAsync();
             for (var i = 0; i < ordered.Count; i++)
             {
                 ordered[i].Priority = i;
             }
             await _context.SaveChangesAsync();
+            await transaction.CommitAsync();
         }
     }
 }

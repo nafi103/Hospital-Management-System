@@ -22,10 +22,10 @@ namespace HospitalManagementSystem.Controllers
         private readonly ApplicationDbContext _context;
         private readonly ILedgerIntegrityService _ledgerService;
 
-        public ReportsController(ApplicationDbContext context, ILedgerIntegrityService? ledgerService = null)
+        public ReportsController(ApplicationDbContext context, ILedgerIntegrityService ledgerService)
         {
             _context = context;
-            _ledgerService = ledgerService ?? new LedgerIntegrityService(context, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerIntegrityService>.Instance);
+            _ledgerService = ledgerService;
         }
 
         // GET: Reports

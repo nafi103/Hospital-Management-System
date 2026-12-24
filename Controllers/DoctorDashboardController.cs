@@ -19,15 +19,18 @@ namespace HospitalManagementSystem.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IHubContext<NotificationHub> _hubContext;
+        private readonly IConsultationService _consultationService;
         private readonly IAcuityQueueService? _acuityService;
 
         public DoctorDashboardController(
             ApplicationDbContext context,
             IHubContext<NotificationHub> hubContext,
+            IConsultationService consultationService,
             IAcuityQueueService? acuityService = null)
         {
             _context = context;
             _hubContext = hubContext;
+            _consultationService = consultationService;
             _acuityService = acuityService;
         }
 
@@ -108,9 +111,13 @@ namespace HospitalManagementSystem.Controllers
                     _context.Update(appointment);
                     await _context.SaveChangesAsync();
 
-                    // Notify Assistant
+                    // Distinct typed event for consultation completion
                     await _hubContext.Clients.Group($"Doctor_{appointment.DoctorId}")
-                        .SendAsync("ReceiveNotification", appointment.Id, appointment.Patient?.FullName ?? "Unknown Patient");
+                        .SendAsync("ConsultationCompleted", new
+                        {
+                            appointmentId = appointment.Id,
+                            patientName = appointment.Patient?.FullName ?? "Unknown Patient"
+                        });
 
                     TempData["SuccessMessage"] = "Consultation marked as completed.";
                 }
@@ -152,9 +159,13 @@ namespace HospitalManagementSystem.Controllers
                     _context.Update(appointment);
                     await _context.SaveChangesAsync();
 
-                    // Notify Assistant that patient is back in queue
+                    // Distinct typed event so assistant's queue updates the row back to Scheduled instead of deleting it
                     await _hubContext.Clients.Group($"Doctor_{appointment.DoctorId}")
-                        .SendAsync("ReceiveNotification", appointment.Id, $"Patient {appointment.Patient?.FullName ?? "Unknown"} returned to waiting room.");
+                        .SendAsync("PatientReturnedToQueue", new
+                        {
+                            appointmentId = appointment.Id,
+                            patientName = appointment.Patient?.FullName ?? "Unknown"
+                        });
 
                     TempData["SuccessMessage"] = "Patient returned to waiting room queue.";
                 }
@@ -201,9 +212,14 @@ namespace HospitalManagementSystem.Controllers
                     _context.Update(appointment);
                     await _context.SaveChangesAsync();
 
-                    // Notify Assistant
+                    // Distinct typed event for cancelled / walkout consultation
                     await _hubContext.Clients.Group($"Doctor_{appointment.DoctorId}")
-                        .SendAsync("ReceiveNotification", appointment.Id, $"Consultation for {appointment.Patient?.FullName ?? "Unknown"} was cancelled (walkout / no-show).");
+                        .SendAsync("ConsultationCancelled", new
+                        {
+                            appointmentId = appointment.Id,
+                            patientName = appointment.Patient?.FullName ?? "Unknown",
+                            reason = reason
+                        });
 
                     TempData["SuccessMessage"] = "Consultation cancelled (patient walkout / no-show).";
                 }
@@ -275,7 +291,7 @@ namespace HospitalManagementSystem.Controllers
             if (vitals != null)
             {
                 news2 = News2Calculator.TryCalculate(
-                    patient.IsChild,
+                    patient.IsPediatric,
                     vitals.RespiratoryRate,
                     vitals.Spo2,
                     vitals.OnSupplementalOxygen,
@@ -285,7 +301,7 @@ namespace HospitalManagementSystem.Controllers
                     vitals.Consciousness
                 );
 
-                if (!patient.IsChild && _acuityService != null)
+                if (!patient.IsPediatric && _acuityService != null)
                 {
                     deltaNews2 = _acuityService.ComputeDeltaNews2(vitals, longitudinalVitals);
                 }
@@ -303,8 +319,8 @@ namespace HospitalManagementSystem.Controllers
                 .ToListAsync();
             ViewBag.PastMedicalRecords = pastRecords;
 
-            // Load active medications
-            var activeMeds = await GetActiveMedicationsAsync(patient.Id);
+            // Load active medications via shared IConsultationService
+            var activeMeds = await _consultationService.GetActiveMedicationsAsync(patient.Id);
 
             // Load latest AI Case Summary
             var latestAi = await _context.AiSuggestions
@@ -366,35 +382,12 @@ namespace HospitalManagementSystem.Controllers
             var userIdClaim = User.FindFirst("UserId")?.Value;
             if (!int.TryParse(userIdClaim, out int doctorId)) return Forbid();
 
-            var appointment = await _context.Appointments
-                .Include(a => a.Patient)
-                .FirstOrDefaultAsync(a => a.Id == model.AppointmentId);
-
-            if (appointment == null) return NotFound();
-
-            if (appointment.DoctorId != doctorId)
-            {
-                return Forbid();
-            }
-
-            if (appointment.Status != AppointmentStatus.InConsultation)
-            {
-                TempData["ErrorMessage"] = $"This consultation cannot be completed because its status is '{appointment.Status}'.";
-                return RedirectToAction(nameof(Index));
-            }
-
-            if (string.IsNullOrWhiteSpace(model.Diagnosis))
-            {
-                TempData["ErrorMessage"] = "Clinical diagnosis is required to complete the consultation.";
-                return RedirectToAction(nameof(Cockpit), new { id = model.AppointmentId });
-            }
-
             // Defensive model binding verification: prevent silent loss of prescribed medications
             if (model.PrescriptionItems == null || model.PrescriptionItems.Count == 0)
             {
-                var hasRawMedicineInputs = Request.HasFormContentType && Request.Form.Keys.Any(k => 
+                var hasRawMedicineInputs = Request.HasFormContentType && Request.Form.Keys.Any(k =>
                     k.StartsWith("PrescriptionItems[") && k.EndsWith(".MedicineId") && !string.IsNullOrWhiteSpace(Request.Form[k]));
-                
+
                 if (hasRawMedicineInputs)
                 {
                     TempData["ErrorMessage"] = "A technical error occurred while binding prescription items. Please re-check prescribed items and submit again.";
@@ -402,205 +395,28 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
-            // Deduplication safety check: each medicine can only be prescribed once per prescription
-            if (model.PrescriptionItems != null && model.PrescriptionItems.Count > 0)
+            var result = await _consultationService.CompleteConsultationAsync(doctorId, model);
+            if (result.IsNotFound) return NotFound();
+            if (result.IsForbidden) return Forbid();
+
+            if (result.Succeeded)
             {
-                var duplicateIds = model.PrescriptionItems
-                    .GroupBy(i => i.MedicineId)
-                    .Where(g => g.Count() > 1)
-                    .Select(g => g.Key)
-                    .ToList();
-
-                if (duplicateIds.Count > 0)
-                {
-                    TempData["ErrorMessage"] = "Duplicate medicines detected in prescription. Each medicine may only be prescribed once per prescription.";
-                    return RedirectToAction(nameof(Cockpit), new { id = model.AppointmentId });
-                }
-            }
-
-            // Run safety check if medicines are prescribed
-            List<SafetyWarning> warnings = new();
-            if (model.PrescriptionItems != null && model.PrescriptionItems.Count > 0)
-            {
-                var safetyItems = model.PrescriptionItems
-                    .Select(i => new SafetyCheckItem(i.MedicineId, i.Quantity, i.DoseUnit))
-                    .ToList();
-                warnings = await ComputeSafetyWarningsAsync(appointment.PatientId, safetyItems);
-
-                if (warnings.Count > 0 && string.IsNullOrWhiteSpace(model.SafetyOverrideReason))
-                {
-                    TempData["ErrorMessage"] = $"Safety warnings were raised ({warnings.Count} warning(s)). You must acknowledge and provide an override rationale to proceed.";
-                    return RedirectToAction(nameof(Cockpit), new { id = model.AppointmentId });
-                }
-            }
-
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-            try
-            {
-                // 1. Update Appointment Status
-                appointment.Status = AppointmentStatus.Completed;
-                appointment.UpdatedAt = DateTime.UtcNow;
-                _context.Update(appointment);
-
-                // 2. Persist Medical Record
-                var existingRecord = await _context.MedicalRecords
-                    .FirstOrDefaultAsync(r => r.AppointmentId == appointment.Id);
-
-                if (existingRecord == null)
-                {
-                    var record = new MedicalRecord
-                    {
-                        PatientId = appointment.PatientId,
-                        DoctorId = doctorId,
-                        AppointmentId = appointment.Id,
-                        ChiefComplaint = model.ChiefComplaint,
-                        Diagnosis = model.Diagnosis,
-                        Treatment = string.IsNullOrWhiteSpace(model.Treatment) ? "Encounter completed." : model.Treatment,
-                        RecordedAt = DateTime.UtcNow,
-                        CreatedAt = DateTime.UtcNow,
-                        UpdatedAt = DateTime.UtcNow
-                    };
-                    _context.MedicalRecords.Add(record);
-                }
-                else
-                {
-                    existingRecord.ChiefComplaint = model.ChiefComplaint;
-                    existingRecord.Diagnosis = model.Diagnosis;
-                    existingRecord.Treatment = string.IsNullOrWhiteSpace(model.Treatment) ? "Encounter completed." : model.Treatment;
-                    existingRecord.UpdatedAt = DateTime.UtcNow;
-                    _context.MedicalRecords.Update(existingRecord);
-                }
-
-                // 3. Persist Prescription if medicines were included
-                if (model.PrescriptionItems != null && model.PrescriptionItems.Count > 0)
-                {
-                    var prescription = new Prescription
-                    {
-                        PatientId = appointment.PatientId,
-                        DoctorId = doctorId,
-                        AppointmentId = appointment.Id,
-                        ChiefComplaints = model.ChiefComplaint,
-                        Diagnosis = model.Diagnosis,
-                        Notes = model.Treatment,
-                        Status = PrescriptionStatus.PendingPharmacy,
-                        SafetyOverrideReason = warnings.Count > 0 ? model.SafetyOverrideReason : null,
-                        SafetyWarningsJson = warnings.Count > 0
-                            ? JsonSerializer.Serialize(warnings.Select(w => new { w.Category, Severity = w.Severity.ToString(), w.Message }))
-                            : null,
-                        CreatedAt = DateTime.UtcNow,
-                        UpdatedAt = DateTime.UtcNow
-                    };
-
-                    foreach (var itemInput in model.PrescriptionItems)
-                    {
-                        var med = await _context.Medicines.FindAsync(itemInput.MedicineId);
-                        if (med != null)
-                        {
-                            prescription.PrescriptionItems.Add(new PrescriptionItem
-                            {
-                                MedicineId = med.Id,
-                                Quantity = itemInput.Quantity,
-                                DoseMorning = itemInput.DoseMorning,
-                                DoseAfternoon = itemInput.DoseAfternoon,
-                                DoseEvening = itemInput.DoseEvening,
-                                DoseUnit = itemInput.DoseUnit,
-                                DurationDays = itemInput.DurationDays,
-                                Route = itemInput.Route,
-                                Instructions = itemInput.Instructions,
-                                UnitPrice = med.UnitPrice
-                            });
-                        }
-                    }
-
-                    _context.Prescriptions.Add(prescription);
-                }
-
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-
-                // Notify Assistant
-                await _hubContext.Clients.Group($"Doctor_{appointment.DoctorId}")
-                    .SendAsync("ReceiveNotification", appointment.Id, appointment.Patient?.FullName ?? "Unknown Patient");
-
-                TempData["SuccessMessage"] = $"Consultation for {appointment.Patient?.FullName} completed successfully.";
+                TempData["SuccessMessage"] = $"Consultation for {result.PatientName} completed successfully.";
                 return RedirectToAction(nameof(Index));
             }
-            catch (DbUpdateConcurrencyException)
+
+            if (!string.IsNullOrEmpty(result.InfoMessage))
             {
-                await transaction.RollbackAsync();
-                TempData["InfoMessage"] = "This consultation was already completed or modified concurrently.";
-                return RedirectToAction(nameof(Index));
+                TempData["InfoMessage"] = result.InfoMessage;
             }
-            catch (Exception)
+            else
             {
-                await transaction.RollbackAsync();
-                TempData["ErrorMessage"] = "An error occurred while saving the consultation encounter.";
-                return RedirectToAction(nameof(Cockpit), new { id = model.AppointmentId });
-            }
-        }
-
-        private async Task<List<ActiveMedicationInfo>> GetActiveMedicationsAsync(int patientId)
-        {
-            var now = DateTime.UtcNow;
-
-            var dispensedPrescriptions = await _context.Prescriptions
-                .AsNoTracking()
-                .Where(p => p.PatientId == patientId && p.Status == PrescriptionStatus.Dispensed)
-                .Include(p => p.PrescriptionItems)
-                    .ThenInclude(pi => pi.Medicine)
-                .OrderByDescending(p => p.DispensedAt ?? p.CreatedAt)
-                .Take(20)
-                .ToListAsync();
-
-            var activeMeds = new List<ActiveMedicationInfo>();
-
-            foreach (var p in dispensedPrescriptions)
-            {
-                var startDate = p.DispensedAt ?? p.CreatedAt;
-                foreach (var item in p.PrescriptionItems)
-                {
-                    if (item.Medicine == null) continue;
-
-                    var duration = item.DurationDays ?? 30;
-                    var endDate = startDate.AddDays(duration);
-
-                    if (endDate >= now)
-                    {
-                        activeMeds.Add(new ActiveMedicationInfo(
-                            item.MedicineId,
-                            item.Medicine.Name,
-                            item.Medicine.GenericName,
-                            startDate,
-                            item.DurationDays,
-                            p.Id
-                        ));
-                    }
-                }
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "An error occurred while saving the consultation encounter.";
             }
 
-            return activeMeds;
-        }
-
-        private async Task<List<SafetyWarning>> ComputeSafetyWarningsAsync(int patientId, List<SafetyCheckItem> items)
-        {
-            var patient = await _context.Patients.FindAsync(patientId);
-            if (patient == null || items.Count == 0)
-            {
-                return new List<SafetyWarning>();
-            }
-
-            var allergies = await _context.PatientAllergies
-                .Where(a => a.PatientId == patientId)
-                .Select(a => new SafetyCheckAllergy(a.Substance, a.AllergenGenericName, a.Severity))
-                .ToListAsync();
-
-            var allMedicines = await _context.Medicines
-                .Select(m => new MedicineInfo(m.Id, m.Name, m.GenericName, m.Strength, m.StockQuantity))
-                .ToListAsync();
-
-            var activeMedications = await GetActiveMedicationsAsync(patientId);
-
-            return PrescriptionSafetyChecker.Check(patient.IsPediatric, allergies, items, allMedicines, activeMedications);
+            return result.RedirectToIndex
+                ? RedirectToAction(nameof(Index))
+                : RedirectToAction(nameof(Cockpit), new { id = model.AppointmentId });
         }
 
         private static string ComputeAgeDisplay(DateTime dob, bool isChild)

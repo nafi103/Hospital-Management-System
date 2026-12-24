@@ -319,7 +319,8 @@ namespace HospitalManagementSystem.Services
 
             var potassiumChloride = new AtcNode("A12BA01", "Potassium Chloride");
             potassiumAgents.AddChild(potassiumChloride);
-            RegisterNode(potassiumChloride, "K-Lor", "Slow-K", "Potassium");
+            // Deliberately exclude bare "Potassium" so salt forms like "Losartan Potassium" do not collide with KCl.
+            RegisterNode(potassiumChloride, "K-Lor", "Slow-K", "KCl", "Potassium Supplement");
 
             // N06AB: SSRIs
             var ssris = new AtcNode("N06AB", "SSRIs");
@@ -355,6 +356,31 @@ namespace HospitalManagementSystem.Services
             var maois = new AtcNode("N06AF", "Monoamine Oxidase Inhibitors");
             nervous.AddChild(maois);
             RegisterNode(maois, "MAOI", "MAO Inhibitor", "Linezolid");
+
+            // N05BA: Benzodiazepines
+            var benzodiazepines = new AtcNode("N05BA", "Benzodiazepines");
+            nervous.AddChild(benzodiazepines);
+            RegisterNode(benzodiazepines, "Benzodiazepine", "Benzo");
+
+            var diazepam = new AtcNode("N05BA01", "Diazepam");
+            benzodiazepines.AddChild(diazepam);
+            RegisterNode(diazepam, "Valium", "Sedil");
+
+            var lorazepam = new AtcNode("N05BA06", "Lorazepam");
+            benzodiazepines.AddChild(lorazepam);
+            RegisterNode(lorazepam, "Ativan");
+
+            var clonazepam = new AtcNode("N05BA13", "Clonazepam");
+            benzodiazepines.AddChild(clonazepam);
+            RegisterNode(clonazepam, "Rivotril", "Klonopin");
+
+            var alprazolam = new AtcNode("N05BA12", "Alprazolam");
+            benzodiazepines.AddChild(alprazolam);
+            RegisterNode(alprazolam, "Xanax", "Alpra");
+
+            var midazolam = new AtcNode("N05CD08", "Midazolam");
+            benzodiazepines.AddChild(midazolam);
+            RegisterNode(midazolam, "Versed", "Dormicum");
 
             // L01BA: Methotrexate
             var methotrexate = new AtcNode("L01BA01", "Methotrexate");
@@ -453,33 +479,80 @@ namespace HospitalManagementSystem.Services
                 SafetyWarningSeverity.Warning,
                 "Severe Bradycardia / Heart Block",
                 "Cardiodepressant Synergism: Concomitant beta-blocker ({0}) and non-dihydropyridine CCB ({1}) risks severe bradycardia, AV nodal conduction block, and cardiogenic decompensation."));
+
+            // 8. Warfarin (B01AA03) + Aspirin (B01AC06) -> Critical Major Bleeding Risk
+            InteractionRules.Add(new DdiRule(
+                "B01AA03", "B01AC06",
+                SafetyWarningSeverity.Critical,
+                "Major Hemorrhagic Risk",
+                "Major Bleeding Risk: Combining warfarin ({0}) with aspirin ({1}) markedly increases risk of severe gastrointestinal and intracranial hemorrhage."));
+
+            // 9. Warfarin (B01AA03) + Macrolides (J01F) -> Critical INR Elevation / Bleeding
+            InteractionRules.Add(new DdiRule(
+                "B01AA03", "J01F",
+                SafetyWarningSeverity.Critical,
+                "Warfarin Potentiation (Macrolide)",
+                "Elevated INR / Bleeding Risk: Macrolide antibiotic ({1}) inhibits warfarin ({0}) metabolism, potentially causing dangerous anticoagulation and bleeding."));
+
+            // 10. Warfarin (B01AA03) + Fluoroquinolones (J01M) -> Critical INR Elevation / Bleeding
+            InteractionRules.Add(new DdiRule(
+                "B01AA03", "J01M",
+                SafetyWarningSeverity.Critical,
+                "Warfarin Potentiation (Fluoroquinolone)",
+                "Elevated INR / Bleeding Risk: Fluoroquinolone ({1}) potentiates warfarin ({0}), increasing the risk of supratherapeutic INR and hemorrhage."));
+
+            // 11. Opioids (N02A) + Benzodiazepines (N05BA) -> Critical Respiratory Depression
+            InteractionRules.Add(new DdiRule(
+                "N02A", "N05BA",
+                SafetyWarningSeverity.Critical,
+                "Respiratory Depression / CNS Toxicity",
+                "Life-Threatening Respiratory Depression: Co-administration of opioid ({0}) and benzodiazepine ({1}) produces synergistic CNS depression, risking coma or fatal overdose."));
         }
 
         /// <summary>
-        /// Finds the ATC node for a given medicine generic or name.
-        /// Resolves exact matches or tokenized matches in O(1).
+        /// Finds the primary ATC node for a given medicine generic or name.
         /// </summary>
         public static AtcNode? FindNode(string? nameOrGeneric)
         {
-            if (string.IsNullOrWhiteSpace(nameOrGeneric)) return null;
+            return FindNodes(nameOrGeneric).FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Resolves ALL matching ATC nodes for single or multi-ingredient combination formulations
+        /// (e.g. "Paracetamol + Tramadol" or "Amoxicillin / Clavulanic Acid").
+        /// </summary>
+        public static IReadOnlyList<AtcNode> FindNodes(string? nameOrGeneric)
+        {
+            if (string.IsNullOrWhiteSpace(nameOrGeneric)) return Array.Empty<AtcNode>();
 
             var cleaned = nameOrGeneric.Trim();
-            if (SynonymToNode.TryGetValue(cleaned, out var directNode))
+            var matches = new List<AtcNode>();
+            var seenCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            void AddIfNew(AtcNode node)
             {
-                return directNode;
+                if (seenCodes.Add(node.Code))
+                {
+                    matches.Add(node);
+                }
             }
 
-            // Clean common suffix/dosage strings (e.g., "Amoxicillin 500mg" -> "Amoxicillin")
-            var tokens = cleaned.Split(new[] { ' ', '-', '/', ',' }, StringSplitOptions.RemoveEmptyEntries);
+            if (SynonymToNode.TryGetValue(cleaned, out var directNode))
+            {
+                AddIfNew(directNode);
+            }
+
+            // Split combination formulations on +, /, commas, spaces, parentheses, hyphens
+            var tokens = cleaned.Split(new[] { ' ', '-', '/', '+', ',', '(', ')' }, StringSplitOptions.RemoveEmptyEntries);
             foreach (var token in tokens)
             {
                 if (SynonymToNode.TryGetValue(token, out var tokenNode))
                 {
-                    return tokenNode;
+                    AddIfNew(tokenNode);
                 }
             }
 
-            return null;
+            return matches;
         }
 
         /// <summary>
@@ -497,33 +570,40 @@ namespace HospitalManagementSystem.Services
         }
 
         /// <summary>
-        /// Evaluates all clinical drug-drug interaction rules against a pair of medicines.
-        /// Returns any matched safety warnings with deterministic clinical messaging.
+        /// Evaluates all clinical drug-drug interaction rules against a pair of medicines
+        /// (including all active ingredients in combination formulations).
         /// </summary>
         public static IEnumerable<SafetyWarning> EvaluateInteraction(
             string medAName, string medAGeneric,
             string medBName, string medBGeneric)
         {
-            var nodeA = FindNode(medAGeneric) ?? FindNode(medAName);
-            var nodeB = FindNode(medBGeneric) ?? FindNode(medBName);
+            var nodesA = FindNodes(medAGeneric).Concat(FindNodes(medAName)).DistinctBy(n => n.Code).ToList();
+            var nodesB = FindNodes(medBGeneric).Concat(FindNodes(medBName)).DistinctBy(n => n.Code).ToList();
 
-            if (nodeA == null || nodeB == null)
+            if (nodesA.Count == 0 || nodesB.Count == 0)
             {
                 yield break;
             }
 
+            var emittedRules = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
             foreach (var rule in InteractionRules)
             {
-                bool matchDirect = IsInClass(nodeA, rule.ClassCodeA) && IsInClass(nodeB, rule.ClassCodeB);
-                bool matchReverse = IsInClass(nodeB, rule.ClassCodeA) && IsInClass(nodeA, rule.ClassCodeB);
+                var ruleKey = $"{rule.ClassCodeA}|{rule.ClassCodeB}|{rule.InteractionName}";
+                if (emittedRules.Contains(ruleKey)) continue;
+
+                bool matchDirect = nodesA.Any(a => IsInClass(a, rule.ClassCodeA)) && nodesB.Any(b => IsInClass(b, rule.ClassCodeB));
+                bool matchReverse = nodesB.Any(b => IsInClass(b, rule.ClassCodeA)) && nodesA.Any(a => IsInClass(a, rule.ClassCodeB));
 
                 if (matchDirect)
                 {
+                    emittedRules.Add(ruleKey);
                     var msg = string.Format(rule.DescriptionTemplate, $"{medAName} ({medAGeneric})", $"{medBName} ({medBGeneric})");
                     yield return new SafetyWarning("Drug-Drug Interaction", rule.Severity, msg);
                 }
                 else if (matchReverse)
                 {
+                    emittedRules.Add(ruleKey);
                     var msg = string.Format(rule.DescriptionTemplate, $"{medBName} ({medBGeneric})", $"{medAName} ({medAGeneric})");
                     yield return new SafetyWarning("Drug-Drug Interaction", rule.Severity, msg);
                 }
@@ -531,20 +611,23 @@ namespace HospitalManagementSystem.Services
         }
 
         /// <summary>
-        /// Verifies whether a given allergy substance matches a medicine via ATC graph cross-reactivity.
+        /// Verifies whether a given allergy substance matches any ingredient in a medicine via ATC graph cross-reactivity.
         /// </summary>
         public static bool MatchesAllergyClass(string substanceOrAllergen, string medName, string medGeneric)
         {
-            var allergyNode = FindNode(substanceOrAllergen);
-            var medNode = FindNode(medGeneric) ?? FindNode(medName);
+            var allergyNodes = FindNodes(substanceOrAllergen);
+            var medNodes = FindNodes(medGeneric).Concat(FindNodes(medName)).DistinctBy(n => n.Code).ToList();
 
-            if (allergyNode != null && medNode != null)
+            foreach (var allergyNode in allergyNodes)
             {
-                if (medNode == allergyNode ||
-                    medNode.IsDescendantOf(allergyNode.Code) ||
-                    medNode.IsDescendantOf(allergyNode.Name))
+                foreach (var medNode in medNodes)
                 {
-                    return true;
+                    if (medNode == allergyNode ||
+                        medNode.IsDescendantOf(allergyNode.Code) ||
+                        medNode.IsDescendantOf(allergyNode.Name))
+                    {
+                        return true;
+                    }
                 }
             }
 

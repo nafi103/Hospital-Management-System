@@ -18,8 +18,6 @@
             <form asp-action="Edit">
                 <div asp-validation-summary="ModelOnly" class="alert alert-danger"></div>
                 <input type="hidden" asp-for="Id" />
-
-                <input type="hidden" asp-for="CreatedAt" />
                 
                 <div class="mb-3">
                     <label asp-for="Name" class="form-label fw-medium">Brand / Medicine Name <span class="text-danger">*</span></label>
@@ -53,9 +51,14 @@
                         <span asp-validation-for="UnitPrice" class="text-danger small"></span>
                     </div>
                     <div class="col-md-6">
-                        <label asp-for="StockQuantity" class="form-label fw-medium">Stock Quantity <span class="text-danger">*</span></label>
-                        <input asp-for="StockQuantity" type="number" class="form-control" required />
-                        <span asp-validation-for="StockQuantity" class="text-danger small"></span>
+                        <label asp-for="StockQuantity" class="form-label fw-medium">Current Stock</label>
+                        <div class="input-group">
+                            <input value="@Model.StockQuantity" type="number" class="form-control bg-light" readonly />
+                            <a asp-action="Batches" asp-route-id="@Model.Id" class="btn btn-outline-secondary">
+                                <i class="bi bi-layers me-1"></i> Batches
+                            </a>
+                        </div>
+                        <small class="text-muted">Manage stock via batch intake or adjustment.</small>
                     </div>
                 </div>
 

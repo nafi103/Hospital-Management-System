@@ -105,9 +105,9 @@ namespace HospitalManagementSystem.Services
             var allergiesTimestamp = allergies.Select(a => a.CreatedAt.Ticks).DefaultIfEmpty(0).Max();
             var vitalsTimestamp = latestVital?.CreatedAt.Ticks ?? 0;
             var presTimestamp = prescriptions.Select(p => p.UpdatedAt.Ticks).DefaultIfEmpty(0).Max();
-            var opsTimestamp = operations.Select(o => o.OperationDatetime.Ticks).DefaultIfEmpty(0).Max();
+            var opsTimestamp = operations.Select(o => Math.Max(o.UpdatedAt.Ticks, o.OperationDatetime.Ticks)).DefaultIfEmpty(0).Max();
 
-            var compositeKey = $"ai-ctx-v2-{patientId}-{records.Count}-{recordsTimestamp}-{allergies.Count}-{allergiesTimestamp}-{vitalsTimestamp}-{prescriptions.Count}-{presTimestamp}-{operations.Count}-{opsTimestamp}";
+            var compositeKey = $"ai-ctx-v3-{patientId}-{patient.UpdatedAt.Ticks}-{records.Count}-{recordsTimestamp}-{allergies.Count}-{allergiesTimestamp}-{vitalsTimestamp}-{prescriptions.Count}-{presTimestamp}-{operations.Count}-{opsTimestamp}";
 
             if (!_cache.TryGetValue(compositeKey, out ScrubResult? scrubbed) || scrubbed is null)
             {
@@ -243,28 +243,29 @@ namespace HospitalManagementSystem.Services
                 var processed = SanitizeAndRehydrate(rawBuffer.ToString());
                 var safeLength = Math.Min(processed.Length, Math.Max(sentLength, processed.Length - holdBackMargin));
 
-                // Stateful lookahead buffer: properly handles both single '[...]' pseudonyms
-                // and double '[[rec:12]]' citation markers so neither splits across chunks.
+                // Bounded trailing-window bracket lookahead: prevents splitting '[...]' or '[[rec:12]]'
+                // across chunks WITHOUT letting an unmatched '[' earlier in prose freeze the stream.
                 if (safeLength > sentLength)
                 {
-                    var candidate = processed[..safeLength];
-                    var lastDoubleOpen = candidate.LastIndexOf("[[", StringComparison.Ordinal);
-                    var lastSingleOpen = candidate.LastIndexOf('[');
+                    var lookbackStart = Math.Max(sentLength, safeLength - holdBackMargin);
+                    var tailWindow = processed[lookbackStart..safeLength];
+                    var lastDoubleOpen = tailWindow.LastIndexOf("[[", StringComparison.Ordinal);
+                    var lastSingleOpen = tailWindow.LastIndexOf('[');
 
-                    if (lastDoubleOpen >= sentLength)
+                    if (lastDoubleOpen >= 0)
                     {
-                        var closeDouble = candidate.IndexOf("]]", lastDoubleOpen + 2, StringComparison.Ordinal);
+                        var closeDouble = tailWindow.IndexOf("]]", lastDoubleOpen + 2, StringComparison.Ordinal);
                         if (closeDouble == -1)
                         {
-                            safeLength = lastDoubleOpen;
+                            safeLength = lookbackStart + lastDoubleOpen;
                         }
                     }
-                    else if (lastSingleOpen >= sentLength)
+                    else if (lastSingleOpen >= 0)
                     {
-                        var closeSingle = candidate.IndexOf(']', lastSingleOpen + 1);
+                        var closeSingle = tailWindow.IndexOf(']', lastSingleOpen + 1);
                         if (closeSingle == -1)
                         {
-                            safeLength = lastSingleOpen;
+                            safeLength = lookbackStart + lastSingleOpen;
                         }
                     }
                 }

@@ -10,6 +10,7 @@ using HospitalManagementSystem.Models;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Npgsql;
 using HospitalManagementSystem.Hubs;
 using HospitalManagementSystem.Services;
 
@@ -20,19 +21,22 @@ namespace HospitalManagementSystem.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IHubContext<NotificationHub> _hubContext;
-        private readonly IServiceScopeFactory _scopeFactory;
         private readonly ILogger<AppointmentsController> _logger;
+        private readonly IAppointmentBookingService _bookingService;
+        private readonly IArrivalSummaryQueue _arrivalQueue;
 
         public AppointmentsController(
             ApplicationDbContext context,
             IHubContext<NotificationHub> hubContext,
-            IServiceScopeFactory scopeFactory,
-            ILogger<AppointmentsController> logger)
+            ILogger<AppointmentsController> logger,
+            IAppointmentBookingService bookingService,
+            IArrivalSummaryQueue arrivalQueue)
         {
             _context = context;
             _hubContext = hubContext;
-            _scopeFactory = scopeFactory;
             _logger = logger;
+            _bookingService = bookingService;
+            _arrivalQueue = arrivalQueue;
         }
 
         private bool TryGetAssistantDoctorId(out int docId)
@@ -136,33 +140,54 @@ namespace HospitalManagementSystem.Controllers
             appointment.AppointmentDatetime = appointmentUtc;
             appointment.EndTime = appointmentUtc.AddMinutes(15);
 
+            // Validation: enforce 15-minute slot alignment
+            if (localDateTime.Minute % DoctorScheduleService.SlotDurationMinutes != 0 || localDateTime.Second != 0)
+            {
+                ModelState.AddModelError("AppointmentDatetime", "Appointments must be scheduled on 15-minute boundaries (e.g., :00, :15, :30, :45).");
+            }
+
             // Validation: Cannot schedule in past (allow 15-minute grace for slight clock differences)
             if (appointment.AppointmentDatetime < DateTime.UtcNow.AddMinutes(-15))
             {
                 ModelState.AddModelError("AppointmentDatetime", "Cannot schedule an appointment in the past.");
             }
 
-            // Conflict Detection: check if doctor has an active overlapping appointment
+            // Unified collision detection via IAppointmentBookingService (clinic + OT + patient overlaps)
             if (appointment.DoctorId > 0)
             {
                 var newStart = appointment.AppointmentDatetime;
                 var newEnd = appointment.EndTime;
-                var conflict = await _context.Appointments
-                    .Include(a => a.Patient)
-                    .Where(a => a.DoctorId == appointment.DoctorId
-                             && a.Status != AppointmentStatus.Cancelled
-                             && a.Status != AppointmentStatus.Completed
-                             && a.AppointmentDatetime < newEnd
-                             && a.EndTime > newStart)
-                    .FirstOrDefaultAsync();
-
-                if (conflict != null)
+                var doctorConflict = await _bookingService.CheckDoctorCollisionAsync(appointment.DoctorId, newStart, newEnd);
+                if (doctorConflict)
                 {
-                    var conflictLocalStart = conflict.AppointmentDatetime.ToHospitalTime();
-                    var patientName = conflict.Patient?.FullName ?? "Unknown Patient";
-                    ModelState.AddModelError("AppointmentDatetime",
-                        $"Schedule Conflict: Doctor already has an appointment booked at {conflictLocalStart:hh:mm tt} for {patientName} (Status: {conflict.Status}). Please select another time slot.");
+                    var conflict = await _context.Appointments
+                        .Include(a => a.Patient)
+                        .Where(a => a.DoctorId == appointment.DoctorId
+                                 && a.Status != AppointmentStatus.Cancelled
+                                 && a.Status != AppointmentStatus.Completed
+                                 && a.AppointmentDatetime < newEnd
+                                 && a.EndTime > newStart)
+                        .FirstOrDefaultAsync();
+
+                    if (conflict != null)
+                    {
+                        var conflictLocalStart = conflict.AppointmentDatetime.ToHospitalTime();
+                        var patientName = conflict.Patient?.FullName ?? "Unknown Patient";
+                        ModelState.AddModelError("AppointmentDatetime",
+                            $"Schedule Conflict: Doctor already has an appointment booked at {conflictLocalStart:hh:mm tt} for {patientName} (Status: {conflict.Status}). Please select another time slot.");
+                    }
+                    else
+                    {
+                        ModelState.AddModelError("AppointmentDatetime",
+                            "Schedule Conflict: Doctor is scheduled in surgery during this time window. Please select another time slot.");
+                    }
                 }
+            }
+
+            if (appointment.PatientId > 0 && await _bookingService.CheckPatientCollisionAsync(appointment.PatientId, appointment.AppointmentDatetime, appointment.EndTime))
+            {
+                ModelState.AddModelError("AppointmentDatetime",
+                    "Schedule Conflict: This patient already has another active appointment during this time slot.");
             }
 
             if (ModelState.IsValid)
@@ -171,9 +196,17 @@ namespace HospitalManagementSystem.Controllers
                 appointment.UpdatedAt = DateTime.UtcNow;
 
                 _context.Add(appointment);
-                await _context.SaveChangesAsync();
-                TempData["SuccessMessage"] = "Appointment scheduled successfully.";
-                return RedirectToAction(nameof(Index));
+                try
+                {
+                    await _context.SaveChangesAsync();
+                    TempData["SuccessMessage"] = "Appointment scheduled successfully.";
+                    return RedirectToAction(nameof(Index));
+                }
+                catch (DbUpdateException ex) when (IsScheduleConflictException(ex))
+                {
+                    _logger.LogWarning(ex, "Concurrent booking collision for Doctor #{DoctorId} at {Time}", appointment.DoctorId, appointment.AppointmentDatetime);
+                    ModelState.AddModelError("AppointmentDatetime", "Schedule Conflict: This time slot was just booked concurrently. Please select another time slot.");
+                }
             }
             
             var doctorsQuery = _context.Users
@@ -279,6 +312,21 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
+            // Re-check doctor & patient collisions if reassigning an active appointment to another doctor
+            if (appointment.DoctorId != tracked.DoctorId &&
+                appointment.Status != AppointmentStatus.Cancelled &&
+                appointment.Status != AppointmentStatus.Completed)
+            {
+                if (await _bookingService.CheckDoctorCollisionAsync(appointment.DoctorId, tracked.AppointmentDatetime, tracked.EndTime, tracked.Id))
+                {
+                    ModelState.AddModelError("DoctorId", "Schedule Conflict: The selected doctor already has an appointment or surgery during this time slot.");
+                }
+                if (await _bookingService.CheckPatientCollisionAsync(tracked.PatientId, tracked.AppointmentDatetime, tracked.EndTime, tracked.Id))
+                {
+                    ModelState.AddModelError("DoctorId", "Schedule Conflict: This patient already has another active appointment during this time slot.");
+                }
+            }
+
             if (ModelState.IsValid)
             {
                 try
@@ -299,6 +347,11 @@ namespace HospitalManagementSystem.Controllers
                         return NotFound();
                     }
                     ModelState.AddModelError("", "This appointment was modified by another clinician or staff member while you were editing it. Please refresh the page to view the latest status.");
+                }
+                catch (DbUpdateException ex) when (IsScheduleConflictException(ex))
+                {
+                    _logger.LogWarning(ex, "Concurrent slot conflict editing Appointment #{AppointmentId}", appointment.Id);
+                    ModelState.AddModelError("DoctorId", "Schedule Conflict: This doctor's time slot was just booked concurrently. Please choose another doctor or time.");
                 }
             }
 
@@ -349,12 +402,23 @@ namespace HospitalManagementSystem.Controllers
                 {
                     return Forbid();
                 }
+
+                if (appointment.Status == AppointmentStatus.Completed || appointment.Status == AppointmentStatus.InConsultation)
+                {
+                    TempData["ErrorMessage"] = $"Cannot delete an appointment with status '{appointment.Status}'. Historical and active consultations must be preserved.";
+                    return RedirectToAction(nameof(Index));
+                }
+
                 _context.Appointments.Remove(appointment);
+                await _context.SaveChangesAsync();
             }
 
-            await _context.SaveChangesAsync();
             return RedirectToAction(nameof(Index));
         }
+
+        private static bool IsScheduleConflictException(DbUpdateException ex) =>
+            ex.InnerException is PostgresException pg &&
+            (pg.SqlState == PostgresErrorCodes.UniqueViolation || pg.SqlState == PostgresErrorCodes.ExclusionViolation);
 
         private bool AppointmentExists(int id)
         {
@@ -427,40 +491,11 @@ namespace HospitalManagementSystem.Controllers
             // regardless of whose patient it was.
             await _hubContext.Clients.Group($"Doctor_{appointment.DoctorId}").SendAsync("PatientSentIn", payload);
 
-            // Fire-and-forget so the assistant isn't stuck waiting several seconds
-            // on an AI call just to send a patient in. Runs in its own DI scope
-            // because this request's scoped DbContext is disposed as soon as the
-            // response returns - reusing _context here would throw once that happens.
-            _ = GenerateArrivalSummaryAsync(appointment.PatientId, appointment.DoctorId);
+            // Enqueue into the bounded BackgroundService queue with per-patient deduplication
+            // (replaces unbounded fire-and-forget Task that ignored shutdown tokens).
+            _arrivalQueue.TryEnqueue(new ArrivalSummaryJob(appointment.PatientId, appointment.DoctorId));
 
             return RedirectToAction(nameof(Index));
-        }
-
-        private async Task GenerateArrivalSummaryAsync(int patientId, int doctorId)
-        {
-            using var scope = _scopeFactory.CreateScope();
-            var aiService = scope.ServiceProvider.GetRequiredService<IClinicalAiService>();
-            try
-            {
-                var suggestion = await aiService.GenerateCaseSummaryAsync(patientId, doctorId, Guid.NewGuid().ToString());
-
-                // Lets an already-open doctor dashboard swap the "generating..." spinner
-                // on that patient's card for the real draft without a page reload.
-                await _hubContext.Clients.Group($"Doctor_{doctorId}").SendAsync("ArrivalAiReady", new { patientId, suggestionId = suggestion.Id });
-            }
-            catch (ClinicalAiException ex)
-            {
-                // No medical history yet, or the AI service is down - the doctor just
-                // won't have a pre-generated summary waiting; they can still generate
-                // one manually from the patient page.
-                _logger.LogInformation("Arrival AI summary skipped for patient {PatientId}: {Reason}", patientId, ex.Reason);
-                await _hubContext.Clients.Group($"Doctor_{doctorId}").SendAsync("ArrivalAiFailed", new { patientId });
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Unexpected failure generating arrival AI summary for patient {PatientId}", patientId);
-                await _hubContext.Clients.Group($"Doctor_{doctorId}").SendAsync("ArrivalAiFailed", new { patientId });
-            }
         }
     }
 }

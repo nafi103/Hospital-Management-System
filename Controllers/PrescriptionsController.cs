@@ -23,10 +23,12 @@ namespace HospitalManagementSystem.Controllers
     public class PrescriptionsController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IPharmacyDispenseService _pharmacyService;
 
-        public PrescriptionsController(ApplicationDbContext context)
+        public PrescriptionsController(ApplicationDbContext context, IPharmacyDispenseService pharmacyService)
         {
             _context = context;
+            _pharmacyService = pharmacyService;
         }
 
         // GET: Prescriptions
@@ -200,9 +202,12 @@ namespace HospitalManagementSystem.Controllers
         {
             var now = DateTime.UtcNow;
 
-            var dispensedPrescriptions = await _context.Prescriptions
+            // Include both Dispensed and PendingPharmacy prescriptions so back-to-back drafts
+            // written before pharmacy fulfillment still trigger duplicate-therapy & DDI checks.
+            var activePrescriptions = await _context.Prescriptions
                 .AsNoTracking()
-                .Where(p => p.PatientId == patientId && p.Status == PrescriptionStatus.Dispensed)
+                .Where(p => p.PatientId == patientId
+                         && (p.Status == PrescriptionStatus.Dispensed || p.Status == PrescriptionStatus.PendingPharmacy))
                 .Include(p => p.PrescriptionItems)
                     .ThenInclude(pi => pi.Medicine)
                 .OrderByDescending(p => p.DispensedAt ?? p.CreatedAt)
@@ -211,7 +216,7 @@ namespace HospitalManagementSystem.Controllers
 
             var activeMeds = new List<ActiveMedicationInfo>();
 
-            foreach (var p in dispensedPrescriptions)
+            foreach (var p in activePrescriptions)
             {
                 var startDate = p.DispensedAt ?? p.CreatedAt;
                 foreach (var item in p.PrescriptionItems)
@@ -251,9 +256,29 @@ namespace HospitalManagementSystem.Controllers
                 .Select(a => new SafetyCheckAllergy(a.Substance, a.AllergenGenericName, a.Severity))
                 .ToListAsync();
 
-            var allMedicines = await _context.Medicines
+            // Targeted query: fetch only requested medicines plus in-stock alternatives with the same generic
+            var requestedIds = items.Select(i => i.MedicineId).Distinct().ToList();
+            var requestedMedicines = await _context.Medicines
+                .AsNoTracking()
+                .Where(m => requestedIds.Contains(m.Id))
                 .Select(m => new MedicineInfo(m.Id, m.Name, m.GenericName, m.Strength, m.StockQuantity))
                 .ToListAsync();
+
+            var generics = requestedMedicines
+                .Where(m => !string.IsNullOrWhiteSpace(m.GenericName))
+                .Select(m => m.GenericName)
+                .Distinct()
+                .ToList();
+
+            var alternatives = generics.Count == 0
+                ? new List<MedicineInfo>()
+                : await _context.Medicines
+                    .AsNoTracking()
+                    .Where(m => !requestedIds.Contains(m.Id) && m.StockQuantity > 0 && generics.Contains(m.GenericName))
+                    .Select(m => new MedicineInfo(m.Id, m.Name, m.GenericName, m.Strength, m.StockQuantity))
+                    .ToListAsync();
+
+            var allMedicines = requestedMedicines.Concat(alternatives).ToList();
 
             var activeMedications = await GetActiveMedicationsAsync(patientId);
 
@@ -481,212 +506,19 @@ namespace HospitalManagementSystem.Controllers
                 pharmacistUserId = uid;
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-            try
+            var result = await _pharmacyService.DispenseAsync(id, pharmacistUserId);
+            if (result.IsNotFound) return NotFound();
+
+            if (result.Succeeded)
             {
-                if (_context.Database.IsRelational())
-                {
-                    // Relational path: direct atomic SQL ExecuteUpdate with database-level concurrency locking
-                    var rowsAffected = await _context.Prescriptions
-                        .Where(p => p.Id == id && p.Status == PrescriptionStatus.PendingPharmacy)
-                        .ExecuteUpdateAsync(s => s
-                            .SetProperty(p => p.Status, PrescriptionStatus.Dispensed)
-                            .SetProperty(p => p.DispensedById, pharmacistUserId)
-                            .SetProperty(p => p.DispensedAt, DateTime.UtcNow)
-                            .SetProperty(p => p.UpdatedAt, DateTime.UtcNow));
-
-                    if (rowsAffected == 0)
-                    {
-                        await transaction.RollbackAsync();
-                        var existing = await _context.Prescriptions.FindAsync(id);
-                        if (existing == null)
-                        {
-                            return NotFound();
-                        }
-                        if (existing.Status == PrescriptionStatus.Dispensed)
-                        {
-                            TempData["ErrorMessage"] = "This prescription has already been dispensed.";
-                        }
-                        else if (existing.Status == PrescriptionStatus.Cancelled)
-                        {
-                            TempData["ErrorMessage"] = "This prescription was cancelled by the physician and cannot be dispensed.";
-                        }
-                        else if (existing.Status == PrescriptionStatus.Discontinued)
-                        {
-                            TempData["ErrorMessage"] = "This prescription was discontinued and cannot be dispensed.";
-                        }
-                        else
-                        {
-                            TempData["ErrorMessage"] = "Prescription is not ready for pharmacy fulfillment.";
-                        }
-                        return RedirectToAction(nameof(Details), new { id });
-                    }
-
-                    var items = await _context.PrescriptionItems
-                        .Include(pi => pi.Medicine)
-                        .Where(pi => pi.PrescriptionId == id)
-                        .ToListAsync();
-
-                    // FEFO Pharmacy Batch Allocation Check
-                    foreach (var item in items)
-                    {
-                        var batches = await _context.MedicineBatches
-                            .Where(b => b.MedicineId == item.MedicineId && b.QuantityRemaining > 0)
-                            .OrderBy(b => b.ExpiryDate)
-                            .ToListAsync();
-
-                        if (batches.Any())
-                        {
-                            var nowUtc = DateTime.UtcNow;
-                            var nonExpiredBatches = batches.Where(b => b.ExpiryDate > nowUtc).ToList();
-                            int nonExpiredStock = nonExpiredBatches.Sum(b => b.QuantityRemaining);
-
-                            if (nonExpiredStock < item.Quantity)
-                            {
-                                await transaction.RollbackAsync();
-                                var medName = item.Medicine?.Name ?? $"Medicine #{item.MedicineId}";
-                                TempData["ErrorMessage"] = $"FEFO Inventory Lock: Cannot dispense {medName}. Non-expired batch stock is {nonExpiredStock}, but {item.Quantity} was requested. Expired batches are blocked from dispensing.";
-                                return RedirectToAction(nameof(Details), new { id });
-                            }
-
-                            int needed = item.Quantity;
-                            foreach (var batch in nonExpiredBatches)
-                            {
-                                int deduct = Math.Min(needed, batch.QuantityRemaining);
-                                batch.QuantityRemaining -= deduct;
-                                batch.UpdatedAt = DateTime.UtcNow;
-                                needed -= deduct;
-                                if (needed == 0) break;
-                            }
-                        }
-                    }
-                    await _context.SaveChangesAsync();
-
-                    foreach (var item in items)
-                    {
-                        var updated = await _context.Medicines
-                            .Where(m => m.Id == item.MedicineId && m.StockQuantity >= item.Quantity)
-                            .ExecuteUpdateAsync(m => m
-                                .SetProperty(x => x.StockQuantity, x => x.StockQuantity - item.Quantity)
-                                .SetProperty(x => x.UpdatedAt, DateTime.UtcNow));
-
-                        if (updated == 0)
-                        {
-                            await transaction.RollbackAsync();
-                            var medName = item.Medicine?.Name ?? $"Medicine #{item.MedicineId}";
-                            var currentStock = await _context.Medicines
-                                .Where(m => m.Id == item.MedicineId)
-                                .Select(m => m.StockQuantity)
-                                .FirstOrDefaultAsync();
-                            TempData["ErrorMessage"] = $"Insufficient stock for {medName}. Requested: {item.Quantity}, Available: {currentStock}. Dispensing cancelled.";
-                            return RedirectToAction(nameof(Details), new { id });
-                        }
-                    }
-
-                    await transaction.CommitAsync();
-                }
-                else
-                {
-                    // Non-relational / in-memory test fallback: validate all conditions before mutating
-                    var existing = await _context.Prescriptions.FindAsync(id);
-                    if (existing == null)
-                    {
-                        await transaction.RollbackAsync();
-                        return NotFound();
-                    }
-
-                    if (existing.Status == PrescriptionStatus.Dispensed)
-                    {
-                        await transaction.RollbackAsync();
-                        TempData["ErrorMessage"] = "This prescription has already been dispensed.";
-                        return RedirectToAction(nameof(Details), new { id });
-                    }
-
-                    if (existing.Status != PrescriptionStatus.PendingPharmacy)
-                    {
-                        await transaction.RollbackAsync();
-                        TempData["ErrorMessage"] = "Prescription is not ready for pharmacy fulfillment.";
-                        return RedirectToAction(nameof(Details), new { id });
-                    }
-
-                    var items = await _context.PrescriptionItems
-                        .Include(pi => pi.Medicine)
-                        .Where(pi => pi.PrescriptionId == id)
-                        .ToListAsync();
-
-                    // Pre-flight check: ensure every item has sufficient stock and non-expired batches before making any changes
-                    foreach (var item in items)
-                    {
-                        var medicine = await _context.Medicines.FindAsync(item.MedicineId);
-                        if (medicine == null || medicine.StockQuantity < item.Quantity)
-                        {
-                            await transaction.RollbackAsync();
-                            var medName = medicine?.Name ?? item.Medicine?.Name ?? $"Medicine #{item.MedicineId}";
-                            var currentStock = medicine?.StockQuantity ?? 0;
-                            TempData["ErrorMessage"] = $"Insufficient stock for {medName}. Requested: {item.Quantity}, Available: {currentStock}. Dispensing cancelled.";
-                            return RedirectToAction(nameof(Details), new { id });
-                        }
-
-                        var batches = await _context.MedicineBatches
-                            .Where(b => b.MedicineId == item.MedicineId && b.QuantityRemaining > 0)
-                            .OrderBy(b => b.ExpiryDate)
-                            .ToListAsync();
-
-                        if (batches.Any())
-                        {
-                            var nowUtc = DateTime.UtcNow;
-                            var nonExpiredBatches = batches.Where(b => b.ExpiryDate > nowUtc).ToList();
-                            int nonExpiredStock = nonExpiredBatches.Sum(b => b.QuantityRemaining);
-
-                            if (nonExpiredStock < item.Quantity)
-                            {
-                                await transaction.RollbackAsync();
-                                var medName = medicine.Name;
-                                TempData["ErrorMessage"] = $"FEFO Inventory Lock: Cannot dispense {medName}. Non-expired batch stock is {nonExpiredStock}, but {item.Quantity} was requested. Expired batches are blocked from dispensing.";
-                                return RedirectToAction(nameof(Details), new { id });
-                            }
-
-                            int needed = item.Quantity;
-                            foreach (var batch in nonExpiredBatches)
-                            {
-                                int deduct = Math.Min(needed, batch.QuantityRemaining);
-                                batch.QuantityRemaining -= deduct;
-                                batch.UpdatedAt = DateTime.UtcNow;
-                                needed -= deduct;
-                                if (needed == 0) break;
-                            }
-                        }
-                    }
-
-                    // All items verified; apply mutations
-                    existing.Status = PrescriptionStatus.Dispensed;
-                    existing.DispensedById = pharmacistUserId;
-                    existing.DispensedAt = DateTime.UtcNow;
-                    existing.UpdatedAt = DateTime.UtcNow;
-
-                    foreach (var item in items)
-                    {
-                        var medicine = await _context.Medicines.FindAsync(item.MedicineId);
-                        if (medicine != null)
-                        {
-                            medicine.StockQuantity -= item.Quantity;
-                            medicine.UpdatedAt = DateTime.UtcNow;
-                        }
-                    }
-
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                }
-
                 TempData["SuccessMessage"] = "Medicines dispensed successfully. Stock has been updated.";
-                return RedirectToAction(nameof(Details), new { id });
             }
-            catch (Exception)
+            else
             {
-                await transaction.RollbackAsync();
-                TempData["ErrorMessage"] = "An error occurred while dispensing medications.";
-                return RedirectToAction(nameof(Details), new { id });
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "An error occurred while dispensing medications.";
             }
+
+            return RedirectToAction(nameof(Details), new { id });
         }
 
         // POST: Prescriptions/Cancel/5
@@ -695,31 +527,19 @@ namespace HospitalManagementSystem.Controllers
         [Authorize(Roles = "Doctor,Admin")]
         public async Task<IActionResult> Cancel(int id, string? reason)
         {
-            var userIdClaim = User.FindFirst("UserId")?.Value;
-            int.TryParse(userIdClaim, out int currentUserId);
+            var result = await _pharmacyService.CancelAsync(id, User, reason);
+            if (result.IsNotFound) return NotFound();
+            if (result.IsForbidden) return Forbid();
 
-            var prescription = await _context.Prescriptions.FindAsync(id);
-            if (prescription == null) return NotFound();
-
-            if (User.IsInRole("Doctor") && prescription.DoctorId != currentUserId)
+            if (result.Succeeded)
             {
-                return Forbid();
+                TempData["SuccessMessage"] = "Prescription has been cancelled and will not be dispensed.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to cancel prescription.";
             }
 
-            if (prescription.Status != PrescriptionStatus.PendingPharmacy)
-            {
-                TempData["ErrorMessage"] = $"Cannot cancel a prescription with status '{prescription.Status}'. Only pending prescriptions can be cancelled.";
-                return RedirectToAction(nameof(Details), new { id });
-            }
-
-            prescription.Status = PrescriptionStatus.Cancelled;
-            prescription.DiscontinuationReason = string.IsNullOrWhiteSpace(reason) ? "Cancelled by physician" : reason;
-            prescription.DiscontinuedById = currentUserId;
-            prescription.DiscontinuedAt = DateTime.UtcNow;
-            prescription.UpdatedAt = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-            TempData["SuccessMessage"] = "Prescription has been cancelled and will not be dispensed.";
             return RedirectToAction(nameof(Details), new { id });
         }
 
@@ -729,26 +549,19 @@ namespace HospitalManagementSystem.Controllers
         [Authorize(Roles = "Doctor,Admin")]
         public async Task<IActionResult> Discontinue(int id, string? reason)
         {
-            var userIdClaim = User.FindFirst("UserId")?.Value;
-            int.TryParse(userIdClaim, out int currentUserId);
+            var result = await _pharmacyService.DiscontinueAsync(id, User, reason);
+            if (result.IsNotFound) return NotFound();
+            if (result.IsForbidden) return Forbid();
 
-            var prescription = await _context.Prescriptions.FindAsync(id);
-            if (prescription == null) return NotFound();
-
-            if (prescription.Status != PrescriptionStatus.Dispensed)
+            if (result.Succeeded)
             {
-                TempData["ErrorMessage"] = $"Only dispensed prescriptions can be discontinued. Current status: '{prescription.Status}'.";
-                return RedirectToAction(nameof(Details), new { id });
+                TempData["SuccessMessage"] = "Medication therapy discontinued. It will no longer trigger duplicate active therapy warnings.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to discontinue prescription.";
             }
 
-            prescription.Status = PrescriptionStatus.Discontinued;
-            prescription.DiscontinuationReason = string.IsNullOrWhiteSpace(reason) ? "Discontinued by physician" : reason;
-            prescription.DiscontinuedById = currentUserId;
-            prescription.DiscontinuedAt = DateTime.UtcNow;
-            prescription.UpdatedAt = DateTime.UtcNow;
-
-            await _context.SaveChangesAsync();
-            TempData["SuccessMessage"] = "Medication therapy discontinued. It will no longer trigger duplicate active therapy warnings.";
             return RedirectToAction(nameof(Details), new { id });
         }
     }

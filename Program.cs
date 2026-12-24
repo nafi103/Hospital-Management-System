@@ -55,12 +55,22 @@ builder.Services.AddScoped<IClinicalAiService, ClinicalAiService>();
 builder.Services.AddScoped<IAppointmentBookingService, DoctorScheduleService>();
 builder.Services.AddScoped<DemoDataSeeder>();
 builder.Services.AddScoped<ILedgerIntegrityService, LedgerIntegrityService>();
+builder.Services.AddScoped<IBillingService, BillingService>();
+builder.Services.AddScoped<IPharmacyDispenseService, PharmacyDispenseService>();
+builder.Services.AddScoped<IAdmissionService, AdmissionService>();
+builder.Services.AddScoped<IOperationSchedulingService, OperationSchedulingService>();
 builder.Services.AddScoped<IClinicalAccessService, ClinicalAccessService>();
 builder.Services.AddSingleton<IPrescriptionSecurityService, PrescriptionSecurityService>();
 builder.Services.AddScoped<IAcuityQueueService, AcuityQueueService>();
+builder.Services.AddScoped<IConsultationService, ConsultationService>();
+builder.Services.AddSingleton<IArrivalSummaryQueue, ArrivalSummaryQueue>();
+builder.Services.AddHostedService<ArrivalSummaryWorker>();
 
 builder.Services.AddHttpClient<GroqClient>();
-builder.Services.AddHttpClient<IBkashPaymentService, BkashPaymentService>();
+builder.Services.AddHttpClient<IBkashPaymentService, BkashPaymentService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+});
 builder.Services.AddScoped<IAiTextProvider, GeminiTextProvider>();
 builder.Services.AddScoped<IAiTextProvider, GroqTextProvider>();
 builder.Services.AddScoped<IAiTextProvider, AnthropicTextProvider>();

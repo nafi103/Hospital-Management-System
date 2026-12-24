@@ -26,10 +26,10 @@ namespace HospitalManagementSystem.Models
         public int InitialQuantity { get; set; }
 
         [NotMapped]
-        public bool IsExpired => ExpiryDate.Date <= DateTime.UtcNow.Date;
+        public bool IsExpired => HospitalManagementSystem.Services.HospitalClock.ToHospitalLocal(ExpiryDate).Date <= HospitalManagementSystem.Services.HospitalClock.Today;
 
         [NotMapped]
-        public bool IsNearExpiry => !IsExpired && ExpiryDate.Date <= DateTime.UtcNow.Date.AddDays(30);
+        public bool IsNearExpiry => !IsExpired && HospitalManagementSystem.Services.HospitalClock.ToHospitalLocal(ExpiryDate).Date <= HospitalManagementSystem.Services.HospitalClock.Today.AddDays(30);
 
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }

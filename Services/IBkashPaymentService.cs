@@ -8,5 +8,6 @@ namespace HospitalManagementSystem.Services
         Task<string?> GrantTokenAsync();
         Task<BkashCreatePaymentResponse?> CreatePaymentAsync(int billId, decimal amount, string payerReference, string callbackUrl);
         Task<BkashExecutePaymentResponse?> ExecutePaymentAsync(string paymentId);
+        Task<BkashExecutePaymentResponse?> QueryPaymentAsync(string paymentId) => Task.FromResult<BkashExecutePaymentResponse?>(null);
     }
 }

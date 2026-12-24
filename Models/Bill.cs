@@ -46,7 +46,7 @@ namespace HospitalManagementSystem.Models
                 throw new InvalidOperationException("BillItems and PaymentTransactions navigation collections must be loaded before recalculating totals.");
             }
 
-            PaidAmount = PaymentTransactions.Sum(t => t.Amount);
+            PaidAmount = Math.Max(0m, PaymentTransactions.Sum(t => t.SignedAmount));
 
             SubtotalAmount = BillItems.Sum(i => i.Amount);
             NetTotal = Math.Max(0, SubtotalAmount - DiscountAmount);

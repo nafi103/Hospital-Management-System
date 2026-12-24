@@ -49,28 +49,24 @@ namespace HospitalManagementSystem.Services
 
         public async Task<LedgerIntegrityReport> VerifyLedgerAsync(CancellationToken ct = default)
         {
-            var transactions = await _context.PaymentTransactions
-                .AsNoTracking()
-                .OrderBy(t => t.Id)
-                .ToListAsync(ct);
-
             var report = new LedgerIntegrityReport
             {
-                TotalTransactions = transactions.Count,
                 LastVerifiedAt = DateTime.UtcNow,
-                TotalLedgerAmount = transactions.Sum(t => t.Amount)
+                LatestHash = GenesisHash
             };
-
-            if (transactions.Count == 0)
-            {
-                report.LatestHash = GenesisHash;
-                return report;
-            }
 
             string expectedPrevHash = GenesisHash;
 
-            foreach (var tx in transactions)
+            // Stream rows sequentially instead of materializing the entire PaymentTransactions table in RAM.
+            await foreach (var tx in _context.PaymentTransactions
+                .AsNoTracking()
+                .OrderBy(t => t.Id)
+                .AsAsyncEnumerable()
+                .WithCancellation(ct))
             {
+                report.TotalTransactions++;
+                report.TotalLedgerAmount += tx.SignedAmount;
+
                 // 1. Verify link continuity with previous block
                 var actualPrev = tx.PreviousHash ?? GenesisHash;
                 if (!string.Equals(actualPrev, expectedPrevHash, StringComparison.OrdinalIgnoreCase))

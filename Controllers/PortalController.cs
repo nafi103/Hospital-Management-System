@@ -4,6 +4,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using HospitalManagementSystem.Models;
 
 using System.Collections.Generic;
@@ -366,13 +367,20 @@ namespace HospitalManagementSystem.Controllers
                         };
 
                         _context.Appointments.Add(appointment);
-                        await _context.SaveChangesAsync();
+                        try
+                        {
+                            await _context.SaveChangesAsync();
 
-                        var doctor = await _context.Users.FindAsync(model.DoctorId);
-                        var localTime = slotStartUtc.ToHospitalTime();
-                        var targetName = patient.Id != primaryPatient?.Id ? $" for {patient.FullName}" : "";
-                        TempData["SuccessMessage"] = $"Appointment booked successfully{targetName} with Dr. {doctor?.FullName} on {localTime:dddd, MMM dd} at {localTime:hh:mm tt}!";
-                        return RedirectToAction(nameof(Index));
+                            var doctor = await _context.Users.FindAsync(model.DoctorId);
+                            var localTime = slotStartUtc.ToHospitalTime();
+                            var targetName = patient.Id != primaryPatient?.Id ? $" for {patient.FullName}" : "";
+                            TempData["SuccessMessage"] = $"Appointment booked successfully{targetName} with Dr. {doctor?.FullName} on {localTime:dddd, MMM dd} at {localTime:hh:mm tt}!";
+                            return RedirectToAction(nameof(Index));
+                        }
+                        catch (DbUpdateException ex) when (IsScheduleConflictException(ex))
+                        {
+                            ModelState.AddModelError("SelectedSlotTime", "This time slot was just booked concurrently by another patient. Please choose another slot.");
+                        }
                     }
                 }
             }
@@ -519,6 +527,10 @@ namespace HospitalManagementSystem.Controllers
                         {
                             ModelState.AddModelError("", "This appointment was modified by hospital staff while you were editing it. Please refresh and try again.");
                         }
+                        catch (DbUpdateException ex) when (IsScheduleConflictException(ex))
+                        {
+                            ModelState.AddModelError("SelectedSlotTime", "This time slot was just booked concurrently. Please select another slot.");
+                        }
                     }
                 }
             }
@@ -570,5 +582,9 @@ namespace HospitalManagementSystem.Controllers
             TempData["SuccessMessage"] = $"The appointment with {doctorName} was successfully cancelled. The time slot has been released.";
             return RedirectToAction(nameof(Index));
         }
+
+        private static bool IsScheduleConflictException(DbUpdateException ex) =>
+            ex.InnerException is PostgresException pg &&
+            (pg.SqlState == PostgresErrorCodes.UniqueViolation || pg.SqlState == PostgresErrorCodes.ExclusionViolation);
     }
 }

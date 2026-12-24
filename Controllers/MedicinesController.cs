@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 
 namespace HospitalManagementSystem.Controllers
 {
@@ -12,10 +13,12 @@ namespace HospitalManagementSystem.Controllers
     public class MedicinesController : Controller
     {
         private readonly ApplicationDbContext _context;
+        private readonly IPharmacyDispenseService _pharmacyService;
 
-        public MedicinesController(ApplicationDbContext context)
+        public MedicinesController(ApplicationDbContext context, IPharmacyDispenseService pharmacyService)
         {
             _context = context;
+            _pharmacyService = pharmacyService;
         }
 
         // GET: Medicines
@@ -42,7 +45,7 @@ namespace HospitalManagementSystem.Controllers
                 medicine.UpdatedAt = DateTime.UtcNow;
                 _context.Add(medicine);
                 await _context.SaveChangesAsync();
-                
+
                 TempData["SuccessMessage"] = "Medicine added successfully.";
                 return RedirectToAction(nameof(Index));
             }
@@ -56,14 +59,16 @@ namespace HospitalManagementSystem.Controllers
 
             var medicine = await _context.Medicines.FindAsync(id);
             if (medicine == null) return NotFound();
-            
+
             return View(medicine);
         }
 
         // POST: Medicines/Edit/5
+        // StockQuantity is intentionally excluded from binding — stock changes flow
+        // solely through FEFO batch intake/adjustment or dispensing so ledger & batches stay aligned.
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,Name,GenericName,Strength,TherapeuticClass,UnitPrice,StockQuantity")] Medicine medicine)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,Name,GenericName,Strength,TherapeuticClass,UnitPrice")] Medicine medicine)
         {
             if (id != medicine.Id) return NotFound();
 
@@ -79,7 +84,6 @@ namespace HospitalManagementSystem.Controllers
                     tracked.Strength = medicine.Strength;
                     tracked.TherapeuticClass = medicine.TherapeuticClass;
                     tracked.UnitPrice = medicine.UnitPrice;
-                    tracked.StockQuantity = medicine.StockQuantity;
                     tracked.UpdatedAt = DateTime.UtcNow;
 
                     await _context.SaveChangesAsync();
@@ -92,7 +96,66 @@ namespace HospitalManagementSystem.Controllers
                 }
                 return RedirectToAction(nameof(Index));
             }
+            medicine.StockQuantity = tracked.StockQuantity;
             return View(medicine);
+        }
+
+        // GET: Medicines/Batches/5
+        public async Task<IActionResult> Batches(int? id)
+        {
+            if (id == null) return NotFound();
+
+            var medicine = await _context.Medicines.FindAsync(id);
+            if (medicine == null) return NotFound();
+
+            var batches = await _context.MedicineBatches
+                .Where(b => b.MedicineId == id.Value)
+                .OrderBy(b => b.ExpiryDate)
+                .ThenBy(b => b.Id)
+                .ToListAsync();
+
+            ViewBag.Medicine = medicine;
+            return View(batches);
+        }
+
+        // POST: Medicines/ReceiveBatch
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ReceiveBatch(int medicineId, string batchNumber, DateTime expiryDate, int quantity)
+        {
+            var result = await _pharmacyService.ReceiveBatchAsync(medicineId, batchNumber, expiryDate, quantity);
+            if (result.IsNotFound) return NotFound();
+
+            if (result.Succeeded)
+            {
+                TempData["SuccessMessage"] = $"Batch '{result.Value!.BatchNumber}' received (+{quantity} units). Stock updated.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to receive batch.";
+            }
+
+            return RedirectToAction(nameof(Batches), new { id = medicineId });
+        }
+
+        // POST: Medicines/AdjustBatch
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> AdjustBatch(int batchId, int medicineId, int newQuantityRemaining, string reason)
+        {
+            var result = await _pharmacyService.AdjustBatchAsync(batchId, newQuantityRemaining, reason);
+            if (result.IsNotFound) return NotFound();
+
+            if (result.Succeeded)
+            {
+                TempData["SuccessMessage"] = $"Batch '{result.Value!.BatchNumber}' adjusted to {newQuantityRemaining} remaining units.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to adjust batch.";
+            }
+
+            return RedirectToAction(nameof(Batches), new { id = medicineId });
         }
 
         // GET: Medicines/Delete/5
@@ -104,8 +167,10 @@ namespace HospitalManagementSystem.Controllers
             if (medicine == null) return NotFound();
 
             var prescriptionCount = await _context.PrescriptionItems.CountAsync(pi => pi.MedicineId == id.Value);
+            var batchCount = await _context.MedicineBatches.CountAsync(b => b.MedicineId == id.Value);
             ViewBag.PrescriptionCount = prescriptionCount;
-            ViewBag.IsReferenced = prescriptionCount > 0;
+            ViewBag.BatchCount = batchCount;
+            ViewBag.IsReferenced = prescriptionCount > 0 || batchCount > 0;
 
             return View(medicine);
         }
@@ -119,6 +184,13 @@ namespace HospitalManagementSystem.Controllers
             if (isReferenced)
             {
                 TempData["ErrorMessage"] = "Cannot delete this medicine because it is referenced in historical patient prescriptions. Discontinue the medicine or set stock to 0 instead to maintain medical history.";
+                return RedirectToAction(nameof(Index));
+            }
+
+            var hasBatches = await _context.MedicineBatches.AnyAsync(b => b.MedicineId == id);
+            if (hasBatches)
+            {
+                TempData["ErrorMessage"] = "Cannot delete this medicine because inventory batches are attached to it. Adjust remaining batch quantities to 0 instead to preserve audit history.";
                 return RedirectToAction(nameof(Index));
             }
 

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Hubs;
 using HospitalManagementSystem.Models;
@@ -185,7 +186,8 @@ namespace HospitalManagementSystem.Tests.Security
             context.Appointments.AddRange(aliceAppt, bobAppt);
             await context.SaveChangesAsync();
 
-            var controller = new DoctorDashboardController(context, new TestHubContext<NotificationHub>());
+            var hub = new TestHubContext<NotificationHub>();
+            var controller = new DoctorDashboardController(context, hub, new ConsultationService(context, hub, NullLogger<ConsultationService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10, username: "dr_alice"));
 
             // Act: Dr Alice visits dashboard
@@ -221,7 +223,8 @@ namespace HospitalManagementSystem.Tests.Security
             await context.SaveChangesAsync();
 
             // Act: Dr Bob (Id: 11) attempts to mark Dr Alice's appointment as completed
-            var controller = new DoctorDashboardController(context, new TestHubContext<NotificationHub>());
+            var hub = new TestHubContext<NotificationHub>();
+            var controller = new DoctorDashboardController(context, hub, new ConsultationService(context, hub, NullLogger<ConsultationService>.Instance));
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 11, username: "dr_bob"));
 
             var result = await controller.MarkCompleted(101);

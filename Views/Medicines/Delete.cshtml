@@ -40,13 +40,13 @@
             @if (ViewBag.IsReferenced == true)
             {
                 <div class="alert alert-danger mt-4 mb-0">
-                    <i class="bi bi-shield-slash me-1"></i> <strong>Operation Blocked:</strong> This medicine cannot be deleted because it is referenced in <strong>@ViewBag.PrescriptionCount</strong> historical patient prescription(s). Hard-deleting it would corrupt clinical records. Please adjust stock to 0 or rename with "[Discontinued]" instead.
+                    <i class="bi bi-shield-slash me-1"></i> <strong>Operation Blocked:</strong> This medicine cannot be deleted because it is referenced in <strong>@ViewBag.PrescriptionCount</strong> historical patient prescription(s) and/or <strong>@(ViewBag.BatchCount ?? 0)</strong> inventory batch(es). Adjust batch quantities to 0 instead to preserve clinical and audit history.
                 </div>
             }
             else
             {
                 <div class="alert alert-warning mt-4 mb-0">
-                    <i class="bi bi-info-circle me-1"></i> Note: This medicine is currently unreferenced by any patient prescriptions and can be safely deleted.
+                    <i class="bi bi-info-circle me-1"></i> Note: This medicine is currently unreferenced by any prescriptions or batches and can be safely deleted.
                 </div>
             }
 

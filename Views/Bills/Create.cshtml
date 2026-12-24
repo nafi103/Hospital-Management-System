@@ -104,16 +104,26 @@
                                 int idx = 0;
                                 foreach (var item in Model.BillItems)
                                 {
+                                    var isServerPriced = item.PrescriptionId.HasValue || item.OperationId.HasValue || item.BedTransferId.HasValue;
                                     <tr>
                                         <td>
                                             <input type="hidden" name="BillItems[@idx].Department" value="@item.Department" />
+                                            <input type="hidden" name="BillItems[@idx].PrescriptionId" value="@item.PrescriptionId" />
+                                            <input type="hidden" name="BillItems[@idx].OperationId" value="@item.OperationId" />
+                                            <input type="hidden" name="BillItems[@idx].BedTransferId" value="@item.BedTransferId" />
+                                            <input type="hidden" name="BillItems[@idx].BilledFromDate" value="@(item.BilledFromDate?.ToString("O"))" />
+                                            <input type="hidden" name="BillItems[@idx].BilledToDate" value="@(item.BilledToDate?.ToString("O"))" />
                                             <span class="badge bg-secondary">@item.Department</span>
+                                            @if (isServerPriced)
+                                            {
+                                                <div class="text-muted small mt-1"><i class="bi bi-lock-fill"></i> Verified</div>
+                                            }
                                         </td>
                                         <td>
                                             <input type="text" name="BillItems[@idx].Description" class="form-control" value="@item.Description" required />
                                         </td>
                                         <td>
-                                            <input type="number" name="BillItems[@idx].Amount" step="0.01" class="form-control amount-input" value="@item.Amount" required />
+                                            <input type="number" name="BillItems[@idx].Amount" step="0.01" class="form-control amount-input" value="@item.Amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture)" @(isServerPriced ? "readonly" : "") required />
                                         </td>
                                         <td class="text-center">
                                             <button type="button" class="btn btn-sm btn-outline-danger remove-row"><i class="bi bi-trash"></i></button>

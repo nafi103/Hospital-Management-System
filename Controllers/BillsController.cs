@@ -2,10 +2,10 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
-using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.Rendering;
-using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using HospitalManagementSystem.Models;
 using HospitalManagementSystem.Services;
 
@@ -15,12 +15,17 @@ namespace HospitalManagementSystem.Controllers
     public class BillsController : Controller
     {
         private readonly ApplicationDbContext _context;
-        private readonly ILedgerIntegrityService _ledgerService;
+        private readonly IBillingService _billingService;
+        private readonly ILogger<BillsController> _logger;
 
-        public BillsController(ApplicationDbContext context, ILedgerIntegrityService? ledgerService = null)
+        public BillsController(
+            ApplicationDbContext context,
+            IBillingService billingService,
+            ILogger<BillsController> logger)
         {
             _context = context;
-            _ledgerService = ledgerService ?? new LedgerIntegrityService(context, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerIntegrityService>.Instance);
+            _billingService = billingService;
+            _logger = logger;
         }
 
         // GET: Bills
@@ -37,69 +42,15 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> Create(int? admissionId)
         {
             var bill = new Bill();
-            
+
             if (admissionId.HasValue)
             {
-                var admission = await _context.Admissions
-                    .Include(a => a.Patient)
-                    .Include(a => a.BedTransfers).ThenInclude(bt => bt.Bed)
-                    .FirstOrDefaultAsync(a => a.Id == admissionId.Value);
-
-                if (admission != null)
+                var draft = await _billingService.BuildAdmissionDraftBillAsync(admissionId.Value);
+                if (draft != null)
                 {
-                    bill.PatientId = admission.PatientId;
-                    bill.AdmissionId = admission.Id;
-                    ViewBag.PatientName = admission.Patient.FullName;
-                    ViewBag.PatientUhid = admission.Patient.Uhid;
-
-                    // Auto-calculate bed charges
-                    foreach (var transfer in admission.BedTransfers)
-                    {
-                        var end = transfer.EndDate ?? DateTime.UtcNow;
-                        var duration = end - transfer.StartDate;
-                        var days = Math.Max(1, (int)Math.Ceiling(duration.TotalDays));
-                        var amount = days * transfer.Bed.DailyRate;
-
-                        bill.BillItems.Add(new BillItem
-                        {
-                            Department = DepartmentType.CabinRent,
-                            Description = $"Bed {transfer.Bed.BedNumber} ({transfer.Bed.Category}) - {days} Days",
-                            Amount = amount
-                        });
-                    }
-
-                    // Auto-calculate pharmacy charges (unbilled dispensed prescriptions for this patient)
-                    var unbilledPrescriptions = await _context.Prescriptions
-                        .Include(p => p.PrescriptionItems).ThenInclude(pi => pi.Medicine)
-                        .Where(p => p.PatientId == admission.PatientId && p.Status == PrescriptionStatus.Dispensed && !p.IsBilled)
-                        .ToListAsync();
-
-                    foreach (var pres in unbilledPrescriptions)
-                    {
-                        decimal presTotal = pres.PrescriptionItems.Sum(pi => pi.Quantity * pi.UnitPrice);
-                        bill.BillItems.Add(new BillItem
-                        {
-                            Department = DepartmentType.Pharmacy,
-                            Description = $"Prescription #{pres.Id} - {pres.CreatedAt.ToString("MMM dd, yyyy")}",
-                            Amount = presTotal
-                        });
-                    }
-
-                    // Auto-calculate operation charges
-                    var admissionOps = await _context.Operations
-                        .Include(o => o.Surgeon)
-                        .Where(o => o.PatientId == admission.PatientId && o.OperationDatetime >= admission.AdmissionDate)
-                        .ToListAsync();
-
-                    foreach (var op in admissionOps)
-                    {
-                        bill.BillItems.Add(new BillItem
-                        {
-                            Department = DepartmentType.Operation,
-                            Description = $"Surgical Procedure ({op.OtRoom}) - Dr. {op.Surgeon?.FullName ?? "Surgeon"}",
-                            Amount = 15000.00m
-                        });
-                    }
+                    bill = draft;
+                    ViewBag.PatientName = draft.Patient.FullName;
+                    ViewBag.PatientUhid = draft.Patient.Uhid;
                 }
             }
 
@@ -116,96 +67,41 @@ namespace HospitalManagementSystem.Controllers
             ModelState.Remove("DiscountApprovedBy");
             ModelState.Remove("BillItems");
 
-            if (BillItems == null || BillItems.Count == 0)
+            int? userId = null;
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+            if (int.TryParse(userIdClaim, out int parsedUid))
             {
-                ModelState.AddModelError("", "At least one billing line item is required.");
-            }
-            else if (BillItems.Any(i => i.Amount <= 0))
-            {
-                ModelState.AddModelError("", "All billing line item amounts must be greater than zero.");
+                userId = parsedUid;
             }
 
-            var subtotal = BillItems?.Sum(i => i.Amount) ?? 0;
-            if (bill.DiscountAmount < 0)
+            var itemInputs = (BillItems ?? new List<BillItem>())
+                .Select(i => new BillItemInput(
+                    i.Department,
+                    i.Description,
+                    i.Amount,
+                    i.PrescriptionId,
+                    i.OperationId,
+                    i.BedTransferId,
+                    i.BilledFromDate,
+                    i.BilledToDate))
+                .ToList();
+
+            var result = await _billingService.CreateBillAsync(
+                bill.PatientId,
+                bill.AdmissionId,
+                bill.DiscountAmount,
+                itemInputs,
+                userId,
+                User.IsInRole("Admin"));
+
+            if (result.Succeeded && result.Value != null)
             {
-                ModelState.AddModelError(nameof(bill.DiscountAmount), "Discount amount cannot be negative.");
-            }
-            else if (bill.DiscountAmount > subtotal)
-            {
-                ModelState.AddModelError(nameof(bill.DiscountAmount), $"Discount amount (৳{bill.DiscountAmount:0.00}) cannot exceed the subtotal (৳{subtotal:0.00}).");
+                TempData["SuccessMessage"] = "Bill generated successfully.";
+                return RedirectToAction(nameof(Details), new { id = result.Value.Id });
             }
 
-            if (bill.DiscountAmount > 0 && !User.IsInRole("Admin"))
-            {
-                ModelState.AddModelError(nameof(bill.DiscountAmount), "Discounts require Administrator authorization and cannot be self-approved by receptionists.");
-            }
-
-            if (ModelState.IsValid)
-            {
-                await using var transaction = await _context.Database.BeginTransactionAsync();
-                try
-                {
-                    bill.CreatedAt = DateTime.UtcNow;
-                    bill.UpdatedAt = DateTime.UtcNow;
-                    
-                    if (BillItems != null)
-                    {
-                        bill.BillItems = BillItems;
-                    }
-
-                    if (bill.DiscountAmount > 0)
-                    {
-                        var userIdClaim = User.FindFirst("UserId")?.Value;
-                        if (int.TryParse(userIdClaim, out int approverId))
-                        {
-                            bill.DiscountApprovedById = approverId;
-                        }
-                    }
-
-                    bill.RecalculateTotals();
-                    
-                    _context.Add(bill);
-
-                    // Extract only the specific prescription IDs that are actually billed in BillItems
-                    var prescriptionIds = new List<int>();
-                    if (BillItems != null)
-                    {
-                        foreach (var item in BillItems.Where(i => i.Department == DepartmentType.Pharmacy))
-                        {
-                            var match = System.Text.RegularExpressions.Regex.Match(item.Description ?? "", @"Prescription #(\d+)");
-                            if (match.Success && int.TryParse(match.Groups[1].Value, out int presId))
-                            {
-                                prescriptionIds.Add(presId);
-                            }
-                        }
-                    }
-
-                    if (prescriptionIds.Count > 0)
-                    {
-                        var billedPrescriptions = await _context.Prescriptions
-                            .Where(p => prescriptionIds.Contains(p.Id) && p.PatientId == bill.PatientId && !p.IsBilled)
-                            .ToListAsync();
-
-                        foreach (var pres in billedPrescriptions)
-                        {
-                            pres.IsBilled = true;
-                            pres.UpdatedAt = DateTime.UtcNow;
-                            _context.Update(pres);
-                        }
-                    }
-
-                    await _context.SaveChangesAsync();
-                    await transaction.CommitAsync();
-                    
-                    TempData["SuccessMessage"] = "Bill generated successfully.";
-                    return RedirectToAction(nameof(Details), new { id = bill.Id });
-                }
-                catch (Exception)
-                {
-                    await transaction.RollbackAsync();
-                    ModelState.AddModelError("", "An error occurred while creating the bill. Changes have been rolled back.");
-                }
-            }
+            ModelState.AddModelError(string.Empty, result.ErrorMessage ?? "Unable to create bill.");
+            bill.BillItems = BillItems ?? new List<BillItem>();
 
             if (bill.AdmissionId.HasValue)
             {
@@ -251,7 +147,7 @@ namespace HospitalManagementSystem.Controllers
 
             if (bill == null) return NotFound();
 
-            var currentPaid = bill.PaymentTransactions.Sum(t => t.Amount);
+            var currentPaid = bill.PaymentTransactions.Sum(t => t.SignedAmount);
             var balanceDue = bill.NetTotal - currentPaid;
             if (balanceDue <= 0)
             {
@@ -267,82 +163,70 @@ namespace HospitalManagementSystem.Controllers
         [ValidateAntiForgeryToken]
         public async Task<IActionResult> Payment(int id, decimal PaymentAmount, string paymentMethod = "Cash", string? notes = null)
         {
-            if (PaymentAmount <= 0)
+            int? cashierId = null;
+            var userIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
+            if (int.TryParse(userIdClaim, out int uid))
             {
-                TempData["ErrorMessage"] = "Payment amount must be greater than zero.";
-                return RedirectToAction(nameof(Payment), new { id });
+                cashierId = uid;
             }
 
-            await using var transaction = await _context.Database.BeginTransactionAsync();
-            try
+            var result = await _billingService.RecordPaymentAsync(id, PaymentAmount, paymentMethod, cashierId, notes);
+
+            if (result.IsNotFound) return NotFound();
+
+            if (result.Succeeded && result.Value != null)
             {
-                var bill = await _context.Bills
-                    .Include(b => b.BillItems)
-                    .Include(b => b.PaymentTransactions)
-                    .FirstOrDefaultAsync(m => m.Id == id);
-
-                if (bill == null) return NotFound();
-
-                var currentPaid = bill.PaymentTransactions.Sum(t => t.Amount);
-                var balanceDue = bill.NetTotal - currentPaid;
-
-                if (balanceDue <= 0)
-                {
-                    await transaction.RollbackAsync();
-                    TempData["ErrorMessage"] = "This invoice has already been fully paid.";
-                    return RedirectToAction(nameof(Details), new { id = bill.Id });
-                }
-
-                if (PaymentAmount > balanceDue)
-                {
-                    await transaction.RollbackAsync();
-                    TempData["ErrorMessage"] = $"Payment amount (৳{PaymentAmount:0.00}) exceeds balance due (৳{balanceDue:0.00}).";
-                    return RedirectToAction(nameof(Payment), new { id });
-                }
-
-                int? cashierId = null;
-                var userIdClaim = User.Claims.FirstOrDefault(c => c.Type == "UserId")?.Value;
-                if (int.TryParse(userIdClaim, out int uid))
-                {
-                    cashierId = uid;
-                }
-
-                var tx = new PaymentTransaction
-                {
-                    BillId = bill.Id,
-                    Amount = PaymentAmount,
-                    PaymentMethod = string.IsNullOrWhiteSpace(paymentMethod) ? "Cash" : paymentMethod.Trim(),
-                    ProcessedById = cashierId,
-                    TransactionDate = PaymentTransaction.TruncateToMicrosecondsUtc(DateTime.UtcNow),
-                    Notes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim()
-                };
-
-                await _ledgerService.StampTransactionAsync(tx);
-                _context.PaymentTransactions.Add(tx);
-
-                // Derive bill.PaidAmount from all recorded ledger transactions
-                bill.UpdatedAt = DateTime.UtcNow;
-                bill.RecalculateTotals();
-
-                _context.Update(bill);
-                await _context.SaveChangesAsync();
-                await transaction.CommitAsync();
-
-                TempData["SuccessMessage"] = $"Payment of ৳{PaymentAmount:0.00} via {tx.PaymentMethod} recorded successfully.";
-                return RedirectToAction(nameof(Details), new { id = bill.Id });
+                TempData["SuccessMessage"] = $"Payment of ৳{result.Value.Amount:0.00} via {result.Value.PaymentMethod} recorded successfully.";
+                return RedirectToAction(nameof(Details), new { id });
             }
-            catch (DbUpdateConcurrencyException)
+
+            TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to record payment.";
+            if (result.ErrorMessage?.Contains("already been fully paid", StringComparison.OrdinalIgnoreCase) == true)
             {
-                await transaction.RollbackAsync();
-                TempData["ErrorMessage"] = "Another transaction or modification occurred concurrently on this bill. Please review the updated balance.";
-                return RedirectToAction(nameof(Payment), new { id });
+                return RedirectToAction(nameof(Details), new { id });
             }
-            catch (Exception)
+
+            return RedirectToAction(nameof(Payment), new { id });
+        }
+
+        // POST: Bills/Refund
+        [HttpPost]
+        [Authorize(Roles = "Admin")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Refund(
+            int billId,
+            int referenceTransactionId,
+            PaymentTransactionType transactionType,
+            decimal amount,
+            string reason)
+        {
+            var userIdClaim = User.FindFirst("UserId")?.Value;
+            if (!int.TryParse(userIdClaim, out int adminUserId) || adminUserId <= 0)
             {
-                await transaction.RollbackAsync();
-                TempData["ErrorMessage"] = "An error occurred while recording the payment transaction.";
-                return RedirectToAction(nameof(Payment), new { id });
+                _logger.LogWarning("Refund rejected: missing valid Admin UserId claim.");
+                return Forbid();
             }
+
+            var result = await _billingService.IssueRefundOrReversalAsync(
+                billId,
+                referenceTransactionId,
+                transactionType,
+                amount,
+                reason,
+                adminUserId);
+
+            if (result.IsNotFound) return NotFound();
+
+            if (result.Succeeded && result.Value != null)
+            {
+                TempData["SuccessMessage"] = $"{transactionType} of ৳{result.Value.Amount:0.00} for Transaction #{referenceTransactionId} recorded in the append-only ledger.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to process refund/reversal.";
+            }
+
+            return RedirectToAction(nameof(Details), new { id = billId });
         }
     }
 }

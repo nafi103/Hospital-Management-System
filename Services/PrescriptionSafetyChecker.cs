@@ -266,7 +266,7 @@ namespace HospitalManagementSystem.Services
                 return true;
             }
 
-            // 8. General bidirectional substring/token matching with chemical salt exclusion
+            // 8. General word-boundary matching with chemical salt exclusion (prevents substring false positives)
             if (!string.IsNullOrWhiteSpace(substance))
             {
                 // Disambiguate chemical salts from sulfa
@@ -275,19 +275,36 @@ namespace HospitalManagementSystem.Services
                     return false;
                 }
 
-                if (!string.IsNullOrEmpty(gen) && (
-                    gen.Contains(substance, StringComparison.OrdinalIgnoreCase) ||
-                    substance.Contains(gen, StringComparison.OrdinalIgnoreCase)))
+                if (!string.IsNullOrEmpty(gen) && MatchesWordBoundaryOrExact(gen, substance))
                 {
                     return true;
                 }
 
-                if (!string.IsNullOrEmpty(med) && (
-                    med.Contains(substance, StringComparison.OrdinalIgnoreCase) ||
-                    substance.Contains(med, StringComparison.OrdinalIgnoreCase)))
+                if (!string.IsNullOrEmpty(med) && MatchesWordBoundaryOrExact(med, substance))
                 {
                     return true;
                 }
+            }
+
+            return false;
+        }
+
+        private static bool MatchesWordBoundaryOrExact(string a, string b)
+        {
+            if (string.Equals(a, b, StringComparison.OrdinalIgnoreCase)) return true;
+
+            if (b.Length >= 3 && System.Text.RegularExpressions.Regex.IsMatch(
+                    a, $@"\b{System.Text.RegularExpressions.Regex.Escape(b)}\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                return true;
+            }
+
+            if (a.Length >= 3 && System.Text.RegularExpressions.Regex.IsMatch(
+                    b, $@"\b{System.Text.RegularExpressions.Regex.Escape(a)}\b",
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+            {
+                return true;
             }
 
             return false;
@@ -431,21 +448,43 @@ namespace HospitalManagementSystem.Services
             }
         }
 
-        private static bool TryParseLeadingMilligrams(string strength, out int milligrams)
+        private static readonly System.Text.RegularExpressions.Regex LeadingDoseRegex = new(
+            @"^\s*(\d+(?:\.\d+)?)\s*(mcg|µg|ug|mg|g)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        private static bool TryParseLeadingMilligrams(string strength, out decimal milligrams)
         {
-            milligrams = 0;
+            milligrams = 0m;
             if (string.IsNullOrWhiteSpace(strength))
             {
                 return false;
             }
 
-            var digits = new string(strength.TakeWhile(char.IsDigit).ToArray());
-            if (digits.Length == 0)
+            var match = LeadingDoseRegex.Match(strength);
+            if (!match.Success)
             {
                 return false;
             }
 
-            return int.TryParse(digits, out milligrams) && strength.Contains("mg", StringComparison.OrdinalIgnoreCase);
+            if (!decimal.TryParse(
+                    match.Groups[1].Value,
+                    System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var value))
+            {
+                return false;
+            }
+
+            var unit = match.Groups[2].Value.ToLowerInvariant();
+            milligrams = unit switch
+            {
+                "g" => value * 1000m,
+                "mg" => value,
+                "mcg" or "µg" or "ug" => value / 1000m,
+                _ => 0m
+            };
+
+            return milligrams > 0m;
         }
     }
 }

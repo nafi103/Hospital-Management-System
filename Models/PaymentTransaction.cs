@@ -37,6 +37,15 @@ namespace HospitalManagementSystem.Models
         [StringLength(255)]
         public string? Notes { get; set; }
 
+        public PaymentTransactionType TransactionType { get; set; } = PaymentTransactionType.Payment;
+
+        public int? ReferenceTransactionId { get; set; }
+        [ForeignKey("ReferenceTransactionId")]
+        public PaymentTransaction? ReferenceTransaction { get; set; }
+
+        [NotMapped]
+        public decimal SignedAmount => TransactionType == PaymentTransactionType.Payment ? Amount : -Amount;
+
         [StringLength(64)]
         public string? PreviousHash { get; set; }
 
@@ -62,7 +71,9 @@ namespace HospitalManagementSystem.Models
             string? transactionId,
             int? processedById,
             DateTime transactionDate,
-            string? notes = null)
+            string? notes = null,
+            PaymentTransactionType transactionType = PaymentTransactionType.Payment,
+            int? referenceTransactionId = null)
         {
             var normalizedDate = TruncateToMicrosecondsUtc(transactionDate);
             var canonicalPayload = System.Text.Json.JsonSerializer.Serialize(new object?[]
@@ -74,7 +85,9 @@ namespace HospitalManagementSystem.Models
                 transactionId ?? string.Empty,
                 processedById ?? 0,
                 normalizedDate.ToString("yyyy-MM-ddTHH:mm:ss.ffffffZ", System.Globalization.CultureInfo.InvariantCulture),
-                notes ?? string.Empty
+                notes ?? string.Empty,
+                (int)transactionType,
+                referenceTransactionId ?? 0
             });
             var bytes = System.Text.Encoding.UTF8.GetBytes(canonicalPayload);
             var hashBytes = System.Security.Cryptography.SHA256.HashData(bytes);
@@ -83,7 +96,17 @@ namespace HospitalManagementSystem.Models
 
         public string ComputeCurrentHash(string? prevHash = null)
         {
-            return ComputeSha256(prevHash ?? PreviousHash, BillId, Amount, PaymentMethod, TransactionId, ProcessedById, TransactionDate, Notes);
+            return ComputeSha256(
+                prevHash ?? PreviousHash,
+                BillId,
+                Amount,
+                PaymentMethod,
+                TransactionId,
+                ProcessedById,
+                TransactionDate,
+                Notes,
+                TransactionType,
+                ReferenceTransactionId);
         }
     }
 }

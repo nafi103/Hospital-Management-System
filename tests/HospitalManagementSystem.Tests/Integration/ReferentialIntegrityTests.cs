@@ -3,8 +3,10 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -33,7 +35,8 @@ namespace HospitalManagementSystem.Tests.Integration
             context.Prescriptions.Add(prescription);
             await context.SaveChangesAsync();
 
-            var controller = new MedicinesController(context);
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var controller = new MedicinesController(context, pharmacy);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
 
             // Act: Attempt to delete medicine 1
@@ -70,7 +73,8 @@ namespace HospitalManagementSystem.Tests.Integration
             context.Medicines.Add(unreferencedMed);
             await context.SaveChangesAsync();
 
-            var controller = new MedicinesController(context);
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var controller = new MedicinesController(context, pharmacy);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
 
             // Act: Delete unreferenced medicine
@@ -84,6 +88,75 @@ namespace HospitalManagementSystem.Tests.Integration
             // Medicine no longer in database
             var med = await context.Medicines.FindAsync(99);
             Assert.Null(med);
+        }
+
+        [Fact]
+        public async Task DeleteMedicine_WithAttachedBatches_IsBlocked()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var med = new Medicine
+            {
+                Id = 199,
+                Name = "Batch Guarded Med",
+                GenericName = "Test",
+                Strength = "10mg",
+                StockQuantity = 20,
+                UnitPrice = 5m,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Medicines.Add(med);
+            context.MedicineBatches.Add(new MedicineBatch
+            {
+                MedicineId = 199,
+                BatchNumber = "GUARD-01",
+                ExpiryDate = DateTime.UtcNow.AddDays(90),
+                InitialQuantity = 20,
+                QuantityRemaining = 20,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            });
+            await context.SaveChangesAsync();
+
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var controller = new MedicinesController(context, pharmacy);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            var result = await controller.DeleteConfirmed(199);
+
+            Assert.IsType<RedirectToActionResult>(result);
+            Assert.Contains("inventory batches are attached", controller.TempData["ErrorMessage"]?.ToString());
+            Assert.NotNull(await context.Medicines.FindAsync(199));
+        }
+
+        [Fact]
+        public async Task EditMedicine_DoesNotOverwriteStockQuantity()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var originalStock = (await context.Medicines.FindAsync(1))!.StockQuantity;
+
+            var pharmacy = new PharmacyDispenseService(context, new ClinicalAccessService(context), NullLogger<PharmacyDispenseService>.Instance);
+            var controller = new MedicinesController(context, pharmacy);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            var edited = new Medicine
+            {
+                Id = 1,
+                Name = "Updated Napa",
+                GenericName = "Paracetamol",
+                Strength = "500mg",
+                TherapeuticClass = "Analgesic",
+                UnitPrice = 3.00m,
+                StockQuantity = 99999 // must be ignored!
+            };
+
+            var result = await controller.Edit(1, edited);
+
+            Assert.IsType<RedirectToActionResult>(result);
+            var dbMed = await context.Medicines.AsNoTracking().FirstAsync(m => m.Id == 1);
+            Assert.Equal("Updated Napa", dbMed.Name);
+            Assert.Equal(3.00m, dbMed.UnitPrice);
+            Assert.Equal(originalStock, dbMed.StockQuantity);
         }
 
         [Fact]
@@ -117,7 +190,10 @@ namespace HospitalManagementSystem.Tests.Integration
             context.Bills.Add(bill);
             await context.SaveChangesAsync();
 
-            var controller = new AdmissionsController(context);
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            var admissionService = new AdmissionService(context, billing, NullLogger<AdmissionService>.Instance);
+            var controller = new AdmissionsController(context, admissionService);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
 
             // Act: Attempt to delete admission with attached bill
@@ -153,7 +229,10 @@ namespace HospitalManagementSystem.Tests.Integration
             context.Admissions.Add(dischargedAdmission);
             await context.SaveChangesAsync();
 
-            var controller = new AdmissionsController(context);
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            var admissionService = new AdmissionService(context, billing, NullLogger<AdmissionService>.Instance);
+            var controller = new AdmissionsController(context, admissionService);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
 
             // Act: Attempt to transfer bed for discharged patient
@@ -204,7 +283,10 @@ namespace HospitalManagementSystem.Tests.Integration
             context.Admissions.AddRange(admissionActive, admissionTransferring);
             await context.SaveChangesAsync();
 
-            var controller = new AdmissionsController(context);
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            var admissionService = new AdmissionService(context, billing, NullLogger<AdmissionService>.Instance);
+            var controller = new AdmissionsController(context, admissionService);
             ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
 
             // Act: Attempt transfer to Bed 1 (occupied)
@@ -216,6 +298,40 @@ namespace HospitalManagementSystem.Tests.Integration
             var error = controller.TempData["ErrorMessage"]?.ToString();
             Assert.NotNull(error);
             Assert.Contains("The target bed is currently occupied", error);
+        }
+
+        [Fact]
+        public async Task DischargeConfirmed_ClosesAllOpenBedTransfers()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var admission = new Admission
+            {
+                Id = 80,
+                PatientId = 100,
+                AdmittingDoctorId = 10,
+                AdmissionDate = DateTime.UtcNow.AddDays(-3),
+                CreatedAt = DateTime.UtcNow.AddDays(-3),
+                UpdatedAt = DateTime.UtcNow.AddDays(-3),
+                BedTransfers = new List<BedTransfer>
+                {
+                    new() { BedId = 1, StartDate = DateTime.UtcNow.AddDays(-3), EndDate = null },
+                    new() { BedId = 2, StartDate = DateTime.UtcNow.AddDays(-1), EndDate = null } // simulated legacy leaked transfer
+                }
+            };
+            context.Admissions.Add(admission);
+            await context.SaveChangesAsync();
+
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            var admissionService = new AdmissionService(context, billing, NullLogger<AdmissionService>.Instance);
+            var controller = new AdmissionsController(context, admissionService);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            var result = await controller.DischargeConfirmed(80);
+            Assert.IsType<RedirectToActionResult>(result);
+
+            var openCount = await context.BedTransfers.CountAsync(bt => bt.AdmissionId == 80 && bt.EndDate == null);
+            Assert.Equal(0, openCount);
         }
     }
 }
