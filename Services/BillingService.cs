@@ -258,6 +258,46 @@ namespace HospitalManagementSystem.Services
             return bill;
         }
 
+        public async Task<Bill?> BuildAppointmentConsultationDraftAsync(int appointmentId, CancellationToken ct = default)
+        {
+            var appointment = await _context.Appointments
+                .AsNoTracking()
+                .Include(a => a.Patient)
+                .Include(a => a.Doctor)
+                .FirstOrDefaultAsync(a => a.Id == appointmentId, ct);
+
+            if (appointment == null || appointment.Patient == null)
+            {
+                return null;
+            }
+
+            var fee = appointment.Doctor != null && appointment.Doctor.ConsultationFee > 0m
+                ? Math.Round(appointment.Doctor.ConsultationFee, 2)
+                : 500.00m;
+
+            var doctorTitle = appointment.Doctor != null
+                ? appointment.Doctor.ToDoctorTitle()
+                : "Attending Physician";
+
+            var bill = new Bill
+            {
+                PatientId = appointment.PatientId,
+                Patient = appointment.Patient,
+                BillItems = new List<BillItem>
+                {
+                    new BillItem
+                    {
+                        Department = DepartmentType.Consultation,
+                        Description = $"OPD Consultation - {doctorTitle} (Appt #{appointment.Id})",
+                        Amount = fee
+                    }
+                }
+            };
+
+            bill.RecalculateTotals();
+            return bill;
+        }
+
         public async Task<BillingResult<Bill>> CreateBillAsync(
             int patientId,
             int? admissionId,

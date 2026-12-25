@@ -259,6 +259,7 @@ namespace HospitalManagementSystem.Services
                     Id = doc.Id,
                     FullName = doc.FullName,
                     Category = string.IsNullOrWhiteSpace(doc.Category) ? "General Physician" : doc.Category,
+                    ConsultationFee = doc.ConsultationFee,
                     NextAvailableSlot = nextSlot,
                     NextAvailableSlotDisplay = nextSlotDisplay
                 });

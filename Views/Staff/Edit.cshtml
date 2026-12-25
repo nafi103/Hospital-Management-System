@@ -40,6 +40,13 @@
                     </div>
                 </div>
 
+                <div class="mb-3" id="doctorFeeGroup" style="display: none;">
+                    <label asp-for="ConsultationFee" class="form-label fw-medium">OPD Consultation Fee (৳)</label>
+                    <input asp-for="ConsultationFee" type="number" step="0.01" min="0" max="100000" class="form-control" />
+                    <span asp-validation-for="ConsultationFee" class="text-danger small"></span>
+                    <div class="form-text small text-muted">Standard outpatient consultation fee shown in the Doctor Directory and pre-filled in OPD billing.</div>
+                </div>
+
                 <div class="mb-3" id="assistantChamberGroup" style="display: none;">
                     <label asp-for="AssignedDoctorId" class="form-label fw-medium">Assigned Doctor (Chamber Assignment)</label>
                     <select asp-for="AssignedDoctorId" class="form-select" asp-items="ViewBag.AssignedDoctorId">
@@ -76,19 +83,17 @@
 @section Scripts {
     @{await Html.RenderPartialAsync("_ValidationScriptsPartial");}
     <script>
-        function toggleAssistantDoctor() {
+        function toggleRoleSpecificFields() {
             var roleSelect = document.getElementById("roleSelect");
             var chamberGroup = document.getElementById("assistantChamberGroup");
-            if (!roleSelect || !chamberGroup) return;
-            var selectedText = roleSelect.options[roleSelect.selectedIndex]?.text?.trim() || "";
-            if (selectedText.toLowerCase() === "assistant") {
-                chamberGroup.style.display = "block";
-            } else {
-                chamberGroup.style.display = "none";
-            }
+            var feeGroup = document.getElementById("doctorFeeGroup");
+            if (!roleSelect) return;
+            var selectedText = (roleSelect.options[roleSelect.selectedIndex]?.text?.trim() || "").toLowerCase();
+            if (chamberGroup) chamberGroup.style.display = selectedText === "assistant" ? "block" : "none";
+            if (feeGroup) feeGroup.style.display = selectedText === "doctor" ? "block" : "none";
         }
-        document.getElementById("roleSelect")?.addEventListener("change", toggleAssistantDoctor);
-        document.addEventListener("DOMContentLoaded", toggleAssistantDoctor);
-        toggleAssistantDoctor();
+        document.getElementById("roleSelect")?.addEventListener("change", toggleRoleSpecificFields);
+        document.addEventListener("DOMContentLoaded", toggleRoleSpecificFields);
+        toggleRoleSpecificFields();
     </script>
 }

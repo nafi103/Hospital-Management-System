@@ -1443,6 +1443,9 @@ namespace Hospital_Management_System.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<decimal>("ConsultationFee")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -1494,6 +1497,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.ToTable("Users", t =>
                         {
+                            t.HasCheckConstraint("ck_users_consultation_fee_nonneg", "\"ConsultationFee\" >= 0");
+
                             t.HasCheckConstraint("ck_users_no_self_assigned_doctor", "\"AssignedDoctorId\" IS NULL OR \"AssignedDoctorId\" <> \"Id\"");
                         });
 
@@ -1502,6 +1507,7 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 1,
                             Category = "Management",
+                            ConsultationFee = 500.00m,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FailedLoginCount = 0,
                             FullName = "System Admin",
@@ -1517,6 +1523,7 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 100,
                             Category = "Consultant",
+                            ConsultationFee = 500.00m,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FailedLoginCount = 0,
                             FullName = "Dr. Mock",
@@ -1532,6 +1539,7 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 1010,
                             Category = "Pharmacy",
+                            ConsultationFee = 500.00m,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
                             FailedLoginCount = 0,
                             FullName = "Pharmacist Mock",

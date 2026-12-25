@@ -32,6 +32,12 @@
         <p class="text-muted mb-0">Revenue, occupancy, appointment volume, triage mix, and AI governance.</p>
     </div>
     <form method="get" class="d-flex align-items-end gap-2">
+        @if (ViewBag.PendingReconciliationCount is int reconCount && reconCount > 0)
+        {
+            <a asp-controller="Bills" asp-action="Reconciliation" class="btn btn-sm btn-danger">
+                <i class="bi bi-exclamation-triangle me-1"></i> @reconCount bKash Pending
+            </a>
+        }
         <div>
             <label class="form-label small text-muted mb-1">From</label>
             <input type="date" name="from" class="form-control form-control-sm" value="@Model.FromDate.ToString("yyyy-MM-dd")" />

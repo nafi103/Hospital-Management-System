@@ -36,6 +36,9 @@ namespace HospitalManagementSystem.Controllers
                 .OrderByDescending(t => t.Id)
                 .Take(4)
                 .ToListAsync();
+            ViewBag.PendingReconciliationCount = await _context.PaymentIntents
+                .AsNoTracking()
+                .CountAsync(pi => pi.Status == PaymentIntentStatus.PendingReconciliation);
             return View(model);
         }
 

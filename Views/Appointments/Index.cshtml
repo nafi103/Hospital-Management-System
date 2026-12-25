@@ -97,6 +97,12 @@
                                     </button>
                                 </form>
                             }
+                            @if (item.Status == HospitalManagementSystem.Models.AppointmentStatus.Completed && (User.IsInRole("Admin") || User.IsInRole("Receptionist")))
+                            {
+                                <a asp-controller="Bills" asp-action="Create" asp-route-appointmentId="@item.Id" class="btn btn-sm btn-outline-success" title="Generate OPD Consultation Bill">
+                                    <i class="bi bi-receipt"></i> Bill Fee
+                                </a>
+                            }
                             <a asp-action="Edit" asp-route-id="@item.Id" class="btn btn-sm btn-light text-primary" title="Edit">
                                 <i class="bi bi-pencil"></i>
                             </a>

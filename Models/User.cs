@@ -26,6 +26,10 @@ namespace HospitalManagementSystem.Models
         public string FullName { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
 
+        [Column(TypeName = "decimal(18,2)")]
+        [Range(0, 100000.00, ErrorMessage = "Consultation fee must be between 0 and 100,000.")]
+        public decimal ConsultationFee { get; set; } = 500.00m;
+
         public DateTime CreatedAt { get; set; }
         public DateTime UpdatedAt { get; set; }
 

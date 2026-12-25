@@ -47,7 +47,7 @@ namespace HospitalManagementSystem.Controllers
         // POST: Staff/Create
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Create([Bind("RoleId,Username,Password,FullName,Category,AssignedDoctorId")] User user)
+        public async Task<IActionResult> Create([Bind("RoleId,Username,Password,FullName,Category,ConsultationFee,AssignedDoctorId")] User user)
         {
             ModelState.Remove("Role");
             ModelState.Remove("AssignedDoctor");
@@ -86,6 +86,15 @@ namespace HospitalManagementSystem.Controllers
                 {
                     ModelState.AddModelError("AssignedDoctorId", "Assigned doctor must be a valid Doctor account.");
                 }
+            }
+
+            if (role != null && role.RoleName != "Doctor")
+            {
+                user.ConsultationFee = 0m;
+            }
+            else if (user.ConsultationFee < 0m)
+            {
+                ModelState.AddModelError("ConsultationFee", "Consultation fee cannot be negative.");
             }
 
             if (string.IsNullOrEmpty(user.Password) || user.Password.Length < AuthController.MinPasswordLength)
@@ -140,7 +149,7 @@ namespace HospitalManagementSystem.Controllers
         // POST: Staff/Edit/5
         [HttpPost]
         [ValidateAntiForgeryToken]
-        public async Task<IActionResult> Edit(int id, [Bind("Id,RoleId,Username,Password,FullName,Category,AssignedDoctorId")] User user)
+        public async Task<IActionResult> Edit(int id, [Bind("Id,RoleId,Username,Password,FullName,Category,ConsultationFee,AssignedDoctorId")] User user)
         {
             if (id != user.Id) return NotFound();
 
@@ -194,6 +203,15 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
+            if (role != null && role.RoleName != "Doctor")
+            {
+                user.ConsultationFee = 0m;
+            }
+            else if (user.ConsultationFee < 0m)
+            {
+                ModelState.AddModelError("ConsultationFee", "Consultation fee cannot be negative.");
+            }
+
             // Prevent sole admin demotion or self-demotion
             if (trackedUser.Role?.RoleName == "Admin" && role?.RoleName != "Admin")
             {
@@ -230,6 +248,7 @@ namespace HospitalManagementSystem.Controllers
                     trackedUser.Username = usernameTrimmed;
                     trackedUser.FullName = user.FullName;
                     trackedUser.Category = user.Category;
+                    trackedUser.ConsultationFee = role?.RoleName == "Doctor" ? Math.Max(0m, user.ConsultationFee) : 0m;
                     trackedUser.AssignedDoctorId = user.AssignedDoctorId;
 
                     // A blank password field means "keep the current password"

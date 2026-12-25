@@ -81,7 +81,10 @@ namespace HospitalManagementSystem.Models
             modelBuilder.Entity<Patient>().ToTable(t =>
                 t.HasCheckConstraint("ck_patients_no_self_guardian", "\"GuardianPatientId\" IS NULL OR \"GuardianPatientId\" <> \"Id\""));
             modelBuilder.Entity<User>().ToTable(t =>
-                t.HasCheckConstraint("ck_users_no_self_assigned_doctor", "\"AssignedDoctorId\" IS NULL OR \"AssignedDoctorId\" <> \"Id\""));
+            {
+                t.HasCheckConstraint("ck_users_no_self_assigned_doctor", "\"AssignedDoctorId\" IS NULL OR \"AssignedDoctorId\" <> \"Id\"");
+                t.HasCheckConstraint("ck_users_consultation_fee_nonneg", "\"ConsultationFee\" >= 0");
+            });
 
             // Protect legal clinical & financial history from accidental cascade deletion.
             modelBuilder.Entity<User>()

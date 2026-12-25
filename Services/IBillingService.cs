@@ -50,6 +50,8 @@ namespace HospitalManagementSystem.Services
 
         Task<Bill?> BuildAdmissionDraftBillAsync(int admissionId, CancellationToken ct = default);
 
+        Task<Bill?> BuildAppointmentConsultationDraftAsync(int appointmentId, CancellationToken ct = default);
+
         Task<BillingResult<Bill>> CreateBillAsync(
             int patientId,
             int? admissionId,

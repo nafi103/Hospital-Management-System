@@ -109,6 +109,10 @@
                                 <span><i class="bi bi-hourglass-split me-1"></i>Slot Duration:</span>
                                 <span class="fw-medium text-strong">15 mins</span>
                             </div>
+                            <div class="d-flex justify-content-between text-muted mb-2">
+                                <span><i class="bi bi-cash-coin me-1"></i>Consultation Fee:</span>
+                                <span class="fw-semibold text-primary font-mono-data">৳@((doc.ConsultationFee > 0 ? doc.ConsultationFee : 500m).ToString("N0"))</span>
+                            </div>
                             <div class="d-flex justify-content-between align-items-center">
                                 <span class="text-muted"><i class="bi bi-calendar-event me-1"></i>Availability:</span>
                                 @if (doc.NextAvailableSlot.HasValue)

@@ -10,6 +10,7 @@ namespace HospitalManagementSystem.Models.ViewModels
         public int Id { get; set; }
         public string FullName { get; set; } = string.Empty;
         public string Category { get; set; } = string.Empty;
+        public decimal ConsultationFee { get; set; }
         public DateTime? NextAvailableSlot { get; set; }
         public string? NextAvailableSlotDisplay { get; set; }
     }

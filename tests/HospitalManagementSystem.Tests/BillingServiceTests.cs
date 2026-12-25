@@ -2,9 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Models.Dto;
 using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
+using HospitalManagementSystem.Tests.Helpers;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -214,6 +218,140 @@ namespace HospitalManagementSystem.Tests
             var report = await ledger.VerifyLedgerAsync();
             Assert.True(report.IsValid);
             Assert.Equal(2, report.VerifiedTransactions);
+        }
+
+        [Fact]
+        public async Task BuildAppointmentConsultationDraftAsync_UsesDoctorsConfiguredConsultationFee()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var (billing, _) = CreateServices(context);
+
+            var doctor = await context.Users.FirstAsync(u => u.Id == 10);
+            doctor.ConsultationFee = 1200.00m;
+            var appt = new Appointment
+            {
+                PatientId = 100,
+                DoctorId = doctor.Id,
+                AppointmentDatetime = DateTime.UtcNow.AddHours(-1),
+                EndTime = DateTime.UtcNow.AddMinutes(-45),
+                ReasonForVisit = "Cardiac follow-up",
+                Status = AppointmentStatus.Completed,
+                CreatedAt = DateTime.UtcNow.AddHours(-2),
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Appointments.Add(appt);
+            await context.SaveChangesAsync();
+
+            var draft = await billing.BuildAppointmentConsultationDraftAsync(appt.Id);
+
+            Assert.NotNull(draft);
+            Assert.Equal(100, draft!.PatientId);
+            Assert.Single(draft.BillItems);
+            Assert.Equal(DepartmentType.Consultation, draft.BillItems[0].Department);
+            Assert.Equal(1200.00m, draft.BillItems[0].Amount);
+            Assert.Equal(1200.00m, draft.NetTotal);
+        }
+
+        private sealed class FakeBkashQueryService : IBkashPaymentService
+        {
+            private readonly BkashExecutePaymentResponse? _queryResponse;
+            public FakeBkashQueryService(BkashExecutePaymentResponse? queryResponse) => _queryResponse = queryResponse;
+            public Task<string?> GrantTokenAsync() => Task.FromResult<string?>("token");
+            public Task<BkashCreatePaymentResponse?> CreatePaymentAsync(int billId, decimal amount, string payerReference, string callbackUrl) => Task.FromResult<BkashCreatePaymentResponse?>(null);
+            public Task<BkashExecutePaymentResponse?> ExecutePaymentAsync(string paymentId) => Task.FromResult<BkashExecutePaymentResponse?>(null);
+            public Task<BkashExecutePaymentResponse?> QueryPaymentAsync(string paymentId) => Task.FromResult(_queryResponse);
+        }
+
+        [Fact]
+        public async Task BillsController_RequeryIntent_WhenBkashCompleted_SettlesBillAndMarksIntentCompleted()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var (billing, ledger) = CreateServices(context);
+
+            var created = await billing.CreateBillAsync(
+                patientId: 100, admissionId: null, discountAmount: 0m,
+                items: new[] { new BillItemInput(DepartmentType.Consultation, "OPD Visit", 800m) },
+                createdByUserId: 1, isAdmin: true);
+            var bill = created.Value!;
+
+            var intent = new PaymentIntent
+            {
+                PaymentId = "BK-RECON-001",
+                BillId = bill.Id,
+                InitiatedByUserId = 1,
+                ExpectedAmount = 800m,
+                Status = PaymentIntentStatus.PendingReconciliation,
+                CreatedAt = DateTime.UtcNow.AddMinutes(-15),
+                UpdatedAt = DateTime.UtcNow.AddMinutes(-10)
+            };
+            context.PaymentIntents.Add(intent);
+            await context.SaveChangesAsync();
+
+            var fakeBkash = new FakeBkashQueryService(new BkashExecutePaymentResponse
+            {
+                StatusCode = "0000",
+                TransactionStatus = "Completed",
+                TrxID = "TRX-RECON-999",
+                Amount = "800.00",
+                Currency = "BDT"
+            });
+
+            var controller = new BillsController(context, billing, NullLogger<BillsController>.Instance, fakeBkash);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            var result = await controller.RequeryIntent(intent.Id);
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal("Reconciliation", redirect.ActionName);
+            Assert.Contains("TRX-RECON-999", controller.TempData["SuccessMessage"]?.ToString());
+
+            var updatedIntent = await context.PaymentIntents.AsNoTracking().FirstAsync(i => i.Id == intent.Id);
+            Assert.Equal(PaymentIntentStatus.Completed, updatedIntent.Status);
+            Assert.Equal("TRX-RECON-999", updatedIntent.CompletedTrxId);
+
+            var updatedBill = await context.Bills.AsNoTracking().FirstAsync(b => b.Id == bill.Id);
+            Assert.Equal(BillStatus.Paid, updatedBill.Status);
+            Assert.Equal(800m, updatedBill.PaidAmount);
+
+            var report = await ledger.VerifyLedgerAsync();
+            Assert.True(report.IsValid);
+            Assert.Equal(1, report.VerifiedTransactions);
+        }
+
+        [Fact]
+        public async Task BillsController_ResolveIntent_RequiresAuditNoteAndUpdatesStatus()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var (billing, _) = CreateServices(context);
+
+            var created = await billing.CreateBillAsync(
+                patientId: 100, admissionId: null, discountAmount: 0m,
+                items: new[] { new BillItemInput(DepartmentType.General, "Fee", 300m) },
+                createdByUserId: 1, isAdmin: true);
+
+            var intent = new PaymentIntent
+            {
+                PaymentId = "BK-RECON-002",
+                BillId = created.Value!.Id,
+                InitiatedByUserId = 1,
+                ExpectedAmount = 300m,
+                Status = PaymentIntentStatus.PendingReconciliation,
+                CreatedAt = DateTime.UtcNow.AddHours(-1),
+                UpdatedAt = DateTime.UtcNow.AddHours(-1)
+            };
+            context.PaymentIntents.Add(intent);
+            await context.SaveChangesAsync();
+
+            var controller = new BillsController(context, billing, NullLogger<BillsController>.Instance);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            // Missing audit note rejected
+            await controller.ResolveIntent(intent.Id, "Failed", "   ");
+            Assert.Contains("audit note is required", controller.TempData["ErrorMessage"]?.ToString());
+            Assert.Equal(PaymentIntentStatus.PendingReconciliation, (await context.PaymentIntents.AsNoTracking().FirstAsync(i => i.Id == intent.Id)).Status);
+
+            // Valid audit note updates status
+            await controller.ResolveIntent(intent.Id, "Failed", "Verified in bKash merchant portal: no debit.");
+            Assert.Equal(PaymentIntentStatus.Failed, (await context.PaymentIntents.AsNoTracking().FirstAsync(i => i.Id == intent.Id)).Status);
         }
     }
 }

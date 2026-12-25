@@ -66,7 +66,6 @@ erDiagram
     ROLE {
         int Id PK
         string RoleName
-        string Permissions
     }
     USER {
         int Id PK
@@ -80,6 +79,7 @@ erDiagram
         bool IsArchived "soft delete filter"
         datetime ArchivedAt "nullable"
         string FullName
+        decimal ConsultationFee "numeric(18,2), CHECK >= 0"
         int AssignedDoctorId FK "nullable, self-ref"
     }
     PATIENT {
@@ -313,7 +313,7 @@ All clinical and user relationships use `OnDelete(DeleteBehavior.Restrict)` rath
 
 - **PostgreSQL `xmin` Concurrency Tokens:** `Appointment.Version`, `Bill.Version`, `MedicineBatch.Version`, and `Prescription.Version` map PostgreSQL's native `xmin` hidden system column via `.Property(x => x.Version).IsRowVersion()`. Raw `FOR UPDATE` queries against `MedicineBatches` explicitly project `xmin` alongside columns.
 - **PostgreSQL `btree_gist` Exclusion & Filtered Unique Indexes:** `ex_appointments_doctor_no_overlap` prevents overlapping active appointments per doctor (`23P01`), backed by `ix_appointments_doctor_slot_active` (`WHERE "Status" NOT IN (1, 2)`), `ix_admissions_patient_active`, `ix_bed_transfers_bed_active`, `ix_bed_transfers_admission_active`, `ix_medicine_batches_medicine_batch_number`, and `ix_payment_transactions_previous_hash`.
-- **PostgreSQL `CHECK` Constraints & Native `jsonb`:** 21 `CHECK` constraints enforce non-negative stock/prices, positive bill/payment amounts, valid date orderings, no self-guardians/self-assigned doctors, and refund/reversal reference rules. JSON payloads (`AiSuggestions.*`, `Prescriptions.SafetyWarningsJson`) use native `jsonb`, and phone numbers use E.164 `varchar(20)`.
+- **PostgreSQL `CHECK` Constraints & Native `jsonb`:** 23 `CHECK` constraints enforce non-negative stock/prices/consultation fees, valid dispensed quantity bounds (`0 <= DispensedQuantity <= Quantity`), positive bill/payment amounts, valid date orderings, no self-guardians/self-assigned doctors, and refund/reversal reference rules. JSON payloads (`AiSuggestions.*`, `Prescriptions.SafetyWarningsJson`) use native `jsonb`, and phone numbers use E.164 `varchar(20)`.
 - **Allergy Normalization Shadow Column:** `PatientAllergy` includes a computed shadow column `SubstanceNormalized` defined as `lower(btrim("Substance"))` with a unique composite index on `(PatientId, SubstanceNormalized)`, preventing duplicate allergy entries regardless of case or whitespace variance.
 
 ## Surgical Theatre & Multi-Resource Scheduling

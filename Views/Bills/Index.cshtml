@@ -9,9 +9,22 @@
         <h2 class="mb-1">Billing & Invoicing</h2>
         <p class="text-muted mb-0">Manage patient bills and record payments.</p>
     </div>
-    <a asp-action="Create" class="btn btn-primary">
-        <i class="bi bi-receipt me-1"></i> Generate New Bill
-    </a>
+    <div class="d-flex align-items-center gap-2">
+        @if (User.IsInRole("Admin"))
+        {
+            var pendingRecon = ViewBag.PendingReconciliationCount is int c ? c : 0;
+            <a asp-action="Reconciliation" class="btn @(pendingRecon > 0 ? "btn-danger" : "btn-outline-secondary")">
+                <i class="bi bi-shield-exclamation me-1"></i> bKash Reconciliation
+                @if (pendingRecon > 0)
+                {
+                    <span class="badge bg-light text-danger ms-1">@pendingRecon</span>
+                }
+            </a>
+        }
+        <a asp-action="Create" class="btn btn-primary">
+            <i class="bi bi-receipt me-1"></i> Generate New Bill
+        </a>
+    </div>
 </div>
 
 <div class="pro-card p-0 overflow-hidden">

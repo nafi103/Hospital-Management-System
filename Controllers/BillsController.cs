@@ -17,15 +17,18 @@ namespace HospitalManagementSystem.Controllers
         private readonly ApplicationDbContext _context;
         private readonly IBillingService _billingService;
         private readonly ILogger<BillsController> _logger;
+        private readonly IBkashPaymentService? _bkashService;
 
         public BillsController(
             ApplicationDbContext context,
             IBillingService billingService,
-            ILogger<BillsController> logger)
+            ILogger<BillsController> logger,
+            IBkashPaymentService? bkashService = null)
         {
             _context = context;
             _billingService = billingService;
             _logger = logger;
+            _bkashService = bkashService;
         }
 
         // GET: Bills
@@ -46,12 +49,18 @@ namespace HospitalManagementSystem.Controllers
             ViewBag.PageSize = pageSize;
             ViewBag.TotalCount = totalCount;
             ViewBag.TotalPages = (int)Math.Ceiling(totalCount / (double)pageSize);
+            if (User.IsInRole("Admin"))
+            {
+                ViewBag.PendingReconciliationCount = await _context.PaymentIntents
+                    .AsNoTracking()
+                    .CountAsync(pi => pi.Status == PaymentIntentStatus.PendingReconciliation);
+            }
 
             return View(bills);
         }
 
         // GET: Bills/Create
-        public async Task<IActionResult> Create(int? admissionId)
+        public async Task<IActionResult> Create(int? admissionId, int? appointmentId = null)
         {
             var bill = new Bill();
 
@@ -63,6 +72,17 @@ namespace HospitalManagementSystem.Controllers
                     bill = draft;
                     ViewBag.PatientName = draft.Patient.FullName;
                     ViewBag.PatientUhid = draft.Patient.Uhid;
+                }
+            }
+            else if (appointmentId.HasValue)
+            {
+                var draft = await _billingService.BuildAppointmentConsultationDraftAsync(appointmentId.Value);
+                if (draft != null)
+                {
+                    bill = draft;
+                    ViewBag.PatientName = draft.Patient.FullName;
+                    ViewBag.PatientUhid = draft.Patient.Uhid;
+                    ViewBag.AppointmentId = appointmentId.Value;
                 }
             }
 
@@ -241,6 +261,145 @@ namespace HospitalManagementSystem.Controllers
             }
 
             return RedirectToAction(nameof(Details), new { id = billId });
+        }
+
+        // GET: Bills/Reconciliation (Admin only)
+        [Authorize(Roles = "Admin")]
+        public async Task<IActionResult> Reconciliation()
+        {
+            var intents = await _context.PaymentIntents
+                .AsNoTracking()
+                .Include(pi => pi.Bill)
+                    .ThenInclude(b => b!.Patient)
+                .Include(pi => pi.InitiatedByUser)
+                .Where(pi => pi.Status == PaymentIntentStatus.PendingReconciliation
+                          || pi.Status == PaymentIntentStatus.Failed
+                          || (pi.Status == PaymentIntentStatus.Pending && pi.CreatedAt < DateTime.UtcNow.AddMinutes(-30)))
+                .OrderByDescending(pi => pi.Status == PaymentIntentStatus.PendingReconciliation)
+                .ThenByDescending(pi => pi.UpdatedAt)
+                .Take(100)
+                .ToListAsync();
+
+            return View(intents);
+        }
+
+        // POST: Bills/RequeryIntent/5 (Admin only)
+        [HttpPost]
+        [Authorize(Roles = "Admin")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> RequeryIntent(int id)
+        {
+            var intent = await _context.PaymentIntents.FirstOrDefaultAsync(pi => pi.Id == id);
+            if (intent == null) return NotFound();
+
+            if (_bkashService == null)
+            {
+                TempData["ErrorMessage"] = "bKash payment service is not configured in this environment.";
+                return RedirectToAction(nameof(Reconciliation));
+            }
+
+            var queryResponse = await _bkashService.QueryPaymentAsync(intent.PaymentId);
+            if (queryResponse == null)
+            {
+                TempData["ErrorMessage"] = $"bKash query for PaymentID '{intent.PaymentId}' returned no response. Verify gateway connectivity or resolve manually.";
+                return RedirectToAction(nameof(Reconciliation));
+            }
+
+            if (string.Equals(queryResponse.StatusCode, "0000", StringComparison.Ordinal)
+                && string.Equals(queryResponse.TransactionStatus, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                var settledAmount = decimal.TryParse(
+                    queryResponse.Amount,
+                    System.Globalization.NumberStyles.Number,
+                    System.Globalization.CultureInfo.InvariantCulture,
+                    out var parsedAmt) && parsedAmt > 0m
+                    ? parsedAmt
+                    : intent.ExpectedAmount;
+
+                int? adminUserId = int.TryParse(User.FindFirst("UserId")?.Value, out var uid) ? uid : null;
+                var trxId = !string.IsNullOrWhiteSpace(queryResponse.TrxID) ? queryResponse.TrxID.Trim() : intent.CompletedTrxId;
+
+                var existingTx = !string.IsNullOrWhiteSpace(trxId)
+                    && await _context.PaymentTransactions.AnyAsync(t => t.TransactionId == trxId);
+
+                if (!existingTx)
+                {
+                    var payResult = await _billingService.RecordPaymentAsync(
+                        intent.BillId,
+                        settledAmount,
+                        "bKash",
+                        adminUserId,
+                        $"Reconciled via bKash QueryPayment (PaymentID: {intent.PaymentId})",
+                        trxId);
+
+                    if (!payResult.Succeeded)
+                    {
+                        TempData["ErrorMessage"] = $"bKash confirmed Completed (TrxID: {trxId}), but recording failed: {payResult.ErrorMessage}";
+                        return RedirectToAction(nameof(Reconciliation));
+                    }
+                }
+
+                intent.Status = PaymentIntentStatus.Completed;
+                intent.CompletedTrxId = trxId;
+                intent.UpdatedAt = DateTime.UtcNow;
+                await _context.SaveChangesAsync();
+
+                _logger.LogInformation("Admin #{AdminId} reconciled bKash PaymentIntent #{IntentId} (Bill #{BillId}, TrxID: {TrxId}).",
+                    adminUserId, intent.Id, intent.BillId, trxId);
+                TempData["SuccessMessage"] = $"bKash confirmed Completed (TrxID: {trxId}). Bill #{intent.BillId} settled and intent marked Completed.";
+            }
+            else
+            {
+                TempData["ErrorMessage"] = $"bKash reported status '{queryResponse.TransactionStatus ?? "Unknown"}' (Code: {queryResponse.StatusCode}, Message: {queryResponse.StatusMessage ?? "none"}).";
+            }
+
+            return RedirectToAction(nameof(Reconciliation));
+        }
+
+        // POST: Bills/ResolveIntent/5 (Admin only)
+        [HttpPost]
+        [Authorize(Roles = "Admin")]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> ResolveIntent(int id, string outcome, string? resolutionNote)
+        {
+            var intent = await _context.PaymentIntents.FirstOrDefaultAsync(pi => pi.Id == id);
+            if (intent == null) return NotFound();
+
+            if (string.IsNullOrWhiteSpace(resolutionNote))
+            {
+                TempData["ErrorMessage"] = "A reconciliation audit note is required before resolving a payment intent.";
+                return RedirectToAction(nameof(Reconciliation));
+            }
+
+            PaymentIntentStatus targetStatus;
+            if (string.Equals(outcome, "Failed", StringComparison.OrdinalIgnoreCase))
+            {
+                targetStatus = PaymentIntentStatus.Failed;
+            }
+            else if (string.Equals(outcome, "Cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                targetStatus = PaymentIntentStatus.Cancelled;
+            }
+            else if (string.Equals(outcome, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                targetStatus = PaymentIntentStatus.Completed;
+            }
+            else
+            {
+                TempData["ErrorMessage"] = "Invalid reconciliation resolution outcome.";
+                return RedirectToAction(nameof(Reconciliation));
+            }
+
+            var adminUserId = User.FindFirst("UserId")?.Value ?? "unknown";
+            intent.Status = targetStatus;
+            intent.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+
+            _logger.LogWarning("Admin #{AdminId} manually resolved PaymentIntent #{IntentId} (PaymentID: {PaymentId}, Bill #{BillId}) -> {Status}. Audit Note: {Note}",
+                adminUserId, intent.Id, intent.PaymentId, intent.BillId, targetStatus, resolutionNote.Trim());
+
+            TempData["SuccessMessage"] = $"PaymentIntent #{intent.Id} marked as {targetStatus}. Audit trail logged.";
+            return RedirectToAction(nameof(Reconciliation));
         }
     }
 }

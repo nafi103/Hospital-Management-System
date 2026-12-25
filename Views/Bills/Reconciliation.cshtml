@@ -1,0 +1,146 @@
+@model IEnumerable<HospitalManagementSystem.Models.PaymentIntent>
+@using HospitalManagementSystem.Models
+@using HospitalManagementSystem.Services
+
+@{
+    ViewData["Title"] = "bKash Payment Reconciliation";
+    var pendingCount = Model.Count(i => i.Status == PaymentIntentStatus.PendingReconciliation);
+}
+
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4 border-bottom pb-3">
+    <div>
+        <a asp-action="Index" class="text-decoration-none text-muted mb-2 d-inline-block">
+            <i class="bi bi-arrow-left"></i> Back to Billing
+        </a>
+        <h2 class="mb-1"><i class="bi bi-shield-check text-primary me-2"></i>bKash Payment Reconciliation</h2>
+        <p class="text-muted mb-0">Inspect flagged, failed, or stale bKash payment intents, re-query gateway status, and resolve anomalies with an audit note.</p>
+    </div>
+    @if (pendingCount > 0)
+    {
+        <span class="badge bg-danger fs-6 py-2 px-3">
+            <i class="bi bi-exclamation-triangle me-1"></i> @pendingCount Pending Reconciliation
+        </span>
+    }
+</div>
+
+<partial name="_ActionSuccessBanner" />
+
+@if (TempData["ErrorMessage"] != null)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i> @TempData["ErrorMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<div class="pro-card p-0 overflow-hidden">
+    @if (Model != null && Model.Any())
+    {
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-4">Intent / PaymentID</th>
+                        <th>Bill &amp; Patient</th>
+                        <th class="text-end">Expected</th>
+                        <th>Status</th>
+                        <th>Updated</th>
+                        <th class="text-end pe-4">Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model)
+                    {
+                        var badgeClass = item.Status switch
+                        {
+                            PaymentIntentStatus.PendingReconciliation => "bg-danger",
+                            PaymentIntentStatus.Pending => "bg-warning text-dark",
+                            PaymentIntentStatus.Failed => "bg-secondary",
+                            _ => "bg-info"
+                        };
+                        <tr>
+                            <td class="ps-4">
+                                <div class="fw-semibold font-mono-data">#@item.Id &middot; @item.PaymentId</div>
+                                @if (!string.IsNullOrWhiteSpace(item.CompletedTrxId))
+                                {
+                                    <small class="text-muted font-mono-data">TrxID: @item.CompletedTrxId</small>
+                                }
+                            </td>
+                            <td>
+                                <a asp-action="Details" asp-route-id="@item.BillId" class="fw-semibold text-decoration-none">Bill #@item.BillId</a>
+                                <div class="small text-muted">@(item.Bill?.Patient?.FullName ?? "Patient") (@item.Bill?.Patient?.Uhid)</div>
+                            </td>
+                            <td class="text-end font-mono-data fw-semibold">৳@item.ExpectedAmount.ToString("N2")</td>
+                            <td><span class="badge @badgeClass">@item.Status</span></td>
+                            <td class="small text-muted">@item.UpdatedAt.ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt")</td>
+                            <td class="text-end pe-4">
+                                <div class="d-flex justify-content-end gap-1">
+                                    <form asp-action="RequeryIntent" asp-route-id="@item.Id" method="post" class="m-0">
+                                        <button type="submit" class="btn btn-sm btn-outline-primary" title="Re-query bKash Gateway">
+                                            <i class="bi bi-arrow-repeat me-1"></i> Re-Query
+                                        </button>
+                                    </form>
+                                    <button type="button" class="btn btn-sm btn-outline-secondary"
+                                            onclick="openResolveModal(@item.Id, '@item.PaymentId')">
+                                        Resolve
+                                    </button>
+                                </div>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    else
+    {
+        <div class="text-center py-5 text-muted">
+            <i class="bi bi-check2-circle fs-1 text-success d-block mb-2"></i>
+            All clear — no bKash payment intents require reconciliation.
+        </div>
+    }
+</div>
+
+<!-- Manual Resolution Modal -->
+<div class="modal fade" id="resolveIntentModal" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form id="resolveIntentForm" method="post">
+                @Html.AntiForgeryToken()
+                <div class="modal-header">
+                    <h5 class="modal-title">Resolve Payment Intent <span id="resolvePaymentIdLabel" class="font-mono-data text-primary"></span></h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Resolution Status</label>
+                        <select name="outcome" class="form-select" required>
+                            <option value="Failed">Failed (Confirmed no funds captured)</option>
+                            <option value="Cancelled">Cancelled (Abandoned checkout)</option>
+                            <option value="Completed">Completed (Verified settled externally)</option>
+                        </select>
+                    </div>
+                    <div class="mb-3">
+                        <label class="form-label fw-medium">Audit Note <span class="text-danger">*</span></label>
+                        <textarea name="resolutionNote" class="form-control" rows="3" required placeholder="e.g. Verified bKash merchant portal — no debit occurred."></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-light border" data-bs-dismiss="modal">Cancel</button>
+                    <button type="submit" class="btn btn-primary">Save Resolution</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@section Scripts {
+    <script>
+        function openResolveModal(id, paymentId) {
+            document.getElementById('resolveIntentForm').action = '/Bills/ResolveIntent/' + id;
+            document.getElementById('resolvePaymentIdLabel').textContent = paymentId;
+            const modal = new bootstrap.Modal(document.getElementById('resolveIntentModal'));
+            modal.show();
+        }
+    </script>
+}
