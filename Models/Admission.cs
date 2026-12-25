@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalManagementSystem.Models
 {
     [Index(nameof(CreatedAt))]
+    [Index(nameof(PatientId), nameof(DischargeDate))]
     public class Admission
     {
         [Key]

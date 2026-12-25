@@ -24,7 +24,7 @@ namespace HospitalManagementSystem.Controllers
         // GET: Medicines
         public async Task<IActionResult> Index()
         {
-            var medicines = await _context.Medicines.OrderBy(m => m.Name).ToListAsync();
+            var medicines = await _context.Medicines.AsNoTracking().OrderBy(m => m.Name).ToListAsync();
             return View(medicines);
         }
 

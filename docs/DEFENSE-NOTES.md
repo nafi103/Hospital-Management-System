@@ -192,7 +192,7 @@ by `AiProviderResolver`, and never returned to any view — the admin UI only ev
 "configured" / "not configured," never the key itself.
 
 **How did you verify the NEWS2 implementation and application logic are actually correct?**
-**367 automated xUnit tests** cover the entire system across unit tests, **real PostgreSQL concurrency/constraint integration tests** (`HospitalDB_Test`), and **`WebApplicationFactory<Program>` Production HTTP security tests**:
+**377 automated xUnit tests** cover the entire system across unit tests, **real PostgreSQL concurrency/constraint integration tests** (`HospitalDB_Test`), and **`WebApplicationFactory<Program>` Production HTTP security tests**:
 - Concurrent `Task.WhenAll` races on live PostgreSQL verifying `pg_advisory_xact_lock(994201)` ledger chains, `btree_gist` exclusion (`23P01`), `FOR UPDATE` + `xmin` FEFO batch locking, `CHECK` (`23514`), and `RESTRICT` (`23001`).
 - Production HTTP security tests confirming `/health` + security headers (`nosniff`, `DENY`, `CSP`), anonymous `302` redirect, anonymous static assets (`200`), missing-CSRF `400`, `MockLogin` returning `404` in Production, and `429` rate limiting.
 - All 357 unit/controller/integration tests (NEWS2 boundaries, canonical JSON SHA-256 ledger + refunds/reversals, ATC DAG multi-ingredient DDIs, HMAC-SHA256 prescription verification, dynamic acuity queue + `IsPediatric` gating, bKash pre-capture `PaymentIntent`, billing server-side pricing, opaque PHI scrubbing, SignalR parity, `MustChangePassword` patient portal issuance, doctor-assistant lifecycle hardening, and IDOR isolation).

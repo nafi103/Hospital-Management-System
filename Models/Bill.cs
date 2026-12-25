@@ -8,6 +8,8 @@ using Microsoft.EntityFrameworkCore;
 namespace HospitalManagementSystem.Models
 {
     [Index(nameof(CreatedAt))]
+    [Index(nameof(Status), nameof(CreatedAt))]
+    [Index(nameof(PatientId), nameof(Status))]
     public class Bill
     {
         [Key]

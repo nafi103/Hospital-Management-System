@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc.Rendering;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 
 namespace HospitalManagementSystem.Controllers
 {
@@ -26,6 +27,7 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> Index()
         {
             var staff = await _context.Users
+                .AsNoTracking()
                 .Include(u => u.Role)
                 .Include(u => u.AssignedDoctor)
                 .Where(u => u.Role.RoleName != "Patient")
@@ -101,6 +103,7 @@ namespace HospitalManagementSystem.Controllers
                     user.UpdatedAt = DateTime.UtcNow;
                     _context.Add(user);
                     await _context.SaveChangesAsync();
+                    _cache?.Remove(LookupCacheService.DoctorsCacheKey);
                     TempData["SuccessMessage"] = $"Staff member {user.FullName} successfully added!";
                     return RedirectToAction(nameof(Index));
                 }
@@ -243,6 +246,7 @@ namespace HospitalManagementSystem.Controllers
                     trackedUser.UpdatedAt = DateTime.UtcNow;
 
                     await _context.SaveChangesAsync();
+                    _cache?.Remove(LookupCacheService.DoctorsCacheKey);
                     if (securityChanged)
                     {
                         _cache?.Remove($"user-stamp-{trackedUser.Id}");
@@ -362,6 +366,7 @@ namespace HospitalManagementSystem.Controllers
                     _context.Users.Remove(user);
                     await _context.SaveChangesAsync();
                     _cache?.Remove($"user-stamp-{user.Id}");
+                    _cache?.Remove(LookupCacheService.DoctorsCacheKey);
                     TempData["SuccessMessage"] = $"Staff member {user.FullName} was deleted.";
                 }
                 catch (DbUpdateException)

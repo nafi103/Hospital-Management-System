@@ -29,20 +29,27 @@ public class HomeController : Controller
             if (int.TryParse(doctorIdClaim, out int docId))
             {
                 var appointments = await _context.Appointments
-                    .Include(a => a.Patient)
-                    .Include(a => a.Doctor)
+                    .AsNoTracking()
                     .Where(a => a.DoctorId == docId && a.AppointmentDatetime >= startUtc && a.AppointmentDatetime < endUtc)
+                    .Select(a => new
+                    {
+                        a.Status,
+                        PatientName = a.Patient != null ? a.Patient.FullName : null
+                    })
                     .ToListAsync();
 
                 ViewBag.TotalScheduled = appointments.Count;
                 ViewBag.Waiting = appointments.Count(a => a.Status == AppointmentStatus.Scheduled);
                 ViewBag.Completed = appointments.Count(a => a.Status == AppointmentStatus.Completed);
-                
+
                 var inProgress = appointments.FirstOrDefault(a => a.Status == AppointmentStatus.InConsultation);
-                ViewBag.InProgressPatient = inProgress != null ? inProgress.Patient.FullName : "None";
-                
-                var doctor = await _context.Users.FindAsync(docId);
-                ViewBag.DoctorName = doctor?.FullName ?? "Unknown";
+                ViewBag.InProgressPatient = inProgress?.PatientName ?? "None";
+
+                ViewBag.DoctorName = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == docId)
+                    .Select(u => u.FullName)
+                    .FirstOrDefaultAsync() ?? "Unknown";
             }
         }
         else if (User.IsInRole("Admin"))
@@ -58,11 +65,10 @@ public class HomeController : Controller
                 .CountAsync();
             ViewBag.FreeBeds = totalBeds - occupiedBeds;
 
-            var unpaidBills = await _context.Bills
-                .Where(b => b.Status != BillStatus.Paid)
-                .ToListAsync();
-            ViewBag.UnpaidBillCount = unpaidBills.Count;
-            ViewBag.OutstandingAmount = unpaidBills.Sum(b => b.NetTotal - b.PaidAmount);
+            var unpaidQuery = _context.Bills.Where(b => b.Status != BillStatus.Paid);
+            ViewBag.UnpaidBillCount = await unpaidQuery.CountAsync();
+            ViewBag.OutstandingAmount = await unpaidQuery
+                .SumAsync(b => (decimal?)(b.NetTotal - b.PaidAmount)) ?? 0m;
 
             ViewBag.TodaysAppointments = await _context.Appointments
                 .CountAsync(a => a.AppointmentDatetime >= startUtc && a.AppointmentDatetime < endUtc);

@@ -33,11 +33,14 @@
     <!-- Bootstrap Icons -->
     <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
 
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
-    <!-- Select2 for AJAX searchable dropdowns -->
-    <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" rel="stylesheet" />
-    <link href="https://cdn.jsdelivr.net/npm/sweetalert2@11.10.1/dist/sweetalert2.min.css" rel="stylesheet">
+    @if (User.Identity?.IsAuthenticated == true)
+    {
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13/dist/flatpickr.min.css">
+        <!-- Select2 for AJAX searchable dropdowns -->
+        <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+        <link href="https://cdn.jsdelivr.net/npm/select2-bootstrap-5-theme@1.3.0/dist/select2-bootstrap-5-theme.min.css" rel="stylesheet" />
+        <link href="https://cdn.jsdelivr.net/npm/sweetalert2@11.10.1/dist/sweetalert2.min.css" rel="stylesheet">
+    }
 
     <!-- site.css loads last so its theme tokens win over the widget stylesheets above -->
     <link rel="stylesheet" href="~/css/site.css" asp-append-version="true" />
@@ -438,27 +441,35 @@ else
     <!-- Global Medical Record Quick-View Modal -->
     <partial name="_MedicalRecordQuickViewModal" />
 
-    <!-- Audio for Ding -->
-    <audio id="dingSound" src="https://www.soundjay.com/misc/sounds/bell-ringing-05.mp3" preload="auto"></audio>
+    @if (isAuthenticated && (User.IsInRole("Assistant") || User.IsInRole("Doctor")))
+    {
+        <!-- Audio for Ding (lazy-loaded only for clinical queue roles) -->
+        <audio id="dingSound" src="https://www.soundjay.com/misc/sounds/bell-ringing-05.mp3" preload="none"></audio>
+    }
 
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>
-    <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13"></script>
-    <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.10.1/dist/sweetalert2.all.min.js"></script>
-    <script>
-        $(document).ready(function () {
-            $(".datepicker").flatpickr({
-                dateFormat: "Y-m-d",
-                altInput: true,
-                altFormat: "d/m/y",
-                allowInput: true,
-                disableMobile: "true",
-                wrap: true
+    @if (isAuthenticated)
+    {
+        <script src="https://cdn.jsdelivr.net/npm/flatpickr@4.6.13"></script>
+        <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+        <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.10.1/dist/sweetalert2.all.min.js"></script>
+        <script>
+            $(document).ready(function () {
+                if ($(".datepicker").length) {
+                    $(".datepicker").flatpickr({
+                        dateFormat: "Y-m-d",
+                        altInput: true,
+                        altFormat: "d/m/y",
+                        allowInput: true,
+                        disableMobile: "true",
+                        wrap: true
+                    });
+                }
             });
-        });
-    </script>
+        </script>
+    }
     @if (User.IsInRole("Assistant") || User.IsInRole("Doctor"))
     {
         var assignedDoctorId = User.Claims.FirstOrDefault(c => c.Type == "AssignedDoctorId")?.Value;

@@ -169,5 +169,26 @@ namespace HospitalManagementSystem.Tests.Security
             Assert.Equal(HttpStatusCode.OK, cssResp.StatusCode);
             Assert.Equal(HttpStatusCode.OK, jsResp.StatusCode);
         }
+
+        [Fact]
+        public async Task ResponseCompression_HtmlPageWithAcceptEncodingBr_ReturnsCompressedResponse()
+        {
+            using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                AllowAutoRedirect = false,
+                BaseAddress = new Uri("https://localhost")
+            });
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/Auth/Login");
+            request.Headers.AcceptEncoding.ParseAdd("br, gzip");
+
+            var response = await client.SendAsync(request);
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.True(
+                response.Content.Headers.ContentEncoding.Contains("br") ||
+                response.Content.Headers.ContentEncoding.Contains("gzip"),
+                "Expected Brotli or Gzip Content-Encoding header on compressed HTML response.");
+        }
     }
 }

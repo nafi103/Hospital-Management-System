@@ -134,6 +134,8 @@ namespace HospitalManagementSystem.Controllers
             if (id == null) return NotFound();
 
             var bill = await _context.Bills
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(b => b.Patient)
                 .Include(b => b.Admission)
                 .Include(b => b.BillItems)

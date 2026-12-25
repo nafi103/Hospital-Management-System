@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -5,6 +6,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Options;
@@ -102,6 +104,20 @@ builder.Services.AddAuthorization(options =>
 
 builder.Services.AddSignalR();
 builder.Services.AddMemoryCache();
+builder.Services.AddResponseCompression(options =>
+{
+    options.EnableForHttps = true;
+    options.Providers.Add<BrotliCompressionProvider>();
+    options.Providers.Add<GzipCompressionProvider>();
+});
+builder.Services.Configure<BrotliCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
+builder.Services.Configure<GzipCompressionProviderOptions>(options =>
+{
+    options.Level = CompressionLevel.Fastest;
+});
 builder.Services.AddHealthChecks();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -109,8 +125,8 @@ builder.Services.Configure<ForwardedHeadersOptions>(options =>
 });
 
 // ডাটাবেস কানেকশন সেটআপ (অবশ্যই builder.Build() এর আগে থাকতে হবে)
-builder.Services.AddDbContext<ApplicationDbContext>(options =>
-    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+builder.Services.AddDbContextPool<ApplicationDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")), poolSize: 128);
 
 // AI spine: a scrubber, an admin-managed provider chain (see AiProviderSetting /
 // AiProviderResolver), and one service every AI feature calls through. Provider API
@@ -142,6 +158,7 @@ builder.Services.AddScoped<IClinicalAccessService, ClinicalAccessService>();
 builder.Services.AddSingleton<IPrescriptionSecurityService, PrescriptionSecurityService>();
 builder.Services.AddScoped<IAcuityQueueService, AcuityQueueService>();
 builder.Services.AddScoped<IConsultationService, ConsultationService>();
+builder.Services.AddScoped<ILookupCacheService, LookupCacheService>();
 builder.Services.AddSingleton<IArrivalSummaryQueue, ArrivalSummaryQueue>();
 builder.Services.AddHostedService<ArrivalSummaryWorker>();
 
@@ -251,6 +268,7 @@ app.Use(async (context, next) =>
 });
 
 app.UseHttpsRedirection();
+app.UseResponseCompression();
 app.UseRouting();
 app.UseRateLimiter();
 

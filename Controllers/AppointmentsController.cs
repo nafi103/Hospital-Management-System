@@ -54,6 +54,7 @@ namespace HospitalManagementSystem.Controllers
             var endUtc = HospitalClock.GetEndOfDayUtc(todayLocal);
 
             var query = _context.Appointments
+                .AsNoTracking()
                 .Include(a => a.Patient)
                 .Include(a => a.Doctor)
                 .Where(a => a.AppointmentDatetime >= startUtc && a.AppointmentDatetime < endUtc)
@@ -76,11 +77,15 @@ namespace HospitalManagementSystem.Controllers
             // Grouped in memory rather than ToDictionaryAsync - a re-recorded vitals
             // entry would otherwise throw on a duplicate AppointmentId key. Latest wins.
             var appointmentIds = appointments.Select(a => a.Id).ToList();
-            ViewBag.TriageByAppointment = (await _context.PatientVitals
+            ViewBag.TriageByAppointment = appointmentIds.Count == 0
+                ? new Dictionary<int, TriagePriority?>()
+                : (await _context.PatientVitals
+                    .AsNoTracking()
                     .Where(v => v.AppointmentId.HasValue && appointmentIds.Contains(v.AppointmentId.Value))
                     .OrderByDescending(v => v.CreatedAt)
+                    .Select(v => new { AppointmentId = v.AppointmentId!.Value, v.TriagePriority })
                     .ToListAsync())
-                .GroupBy(v => v.AppointmentId!.Value)
+                .GroupBy(v => v.AppointmentId)
                 .ToDictionary(g => g.Key, g => g.First().TriagePriority);
 
             return View(appointments);

@@ -69,6 +69,7 @@ namespace HospitalManagementSystem.Controllers
             // 1. Load dispensed prescriptions in range (and today's pulse)
             var dispensedQuery = _context.Prescriptions
                 .AsNoTracking()
+                .AsSplitQuery()
                 .Include(p => p.Patient)
                 .Include(p => p.Doctor)
                 .Include(p => p.DispensedBy)
@@ -128,6 +129,7 @@ namespace HospitalManagementSystem.Controllers
                 ? new Dictionary<int, Bill>()
                 : (await _context.Bills
                     .AsNoTracking()
+                    .AsSplitQuery()
                     .Include(b => b.PaymentTransactions)
                     .Include(b => b.BillItems)
                     .Where(b => legacyBilledPatientIds.Contains(b.PatientId)
@@ -306,6 +308,7 @@ namespace HospitalManagementSystem.Controllers
             // 3. Pending Pharmacy Queue + active inpatient flags
             var pendingAll = await _context.Prescriptions
                 .AsNoTracking()
+                .AsSplitQuery()
                 .Include(p => p.Patient)
                 .Include(p => p.Doctor)
                 .Include(p => p.PrescriptionItems)

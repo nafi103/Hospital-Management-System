@@ -59,6 +59,8 @@ namespace Hospital_Management_System.Migrations
                         .HasDatabaseName("ix_admissions_patient_active")
                         .HasFilter("\"DischargeDate\" IS NULL");
 
+                    b.HasIndex("PatientId", "DischargeDate");
+
                     b.ToTable("Admissions");
                 });
 
@@ -399,6 +401,8 @@ namespace Hospital_Management_System.Migrations
 
                     b.HasIndex("PatientId", "Status")
                         .HasDatabaseName("ix_bills_patient_status");
+
+                    b.HasIndex("Status", "CreatedAt");
 
                     b.ToTable("Bills", t =>
                         {
@@ -1279,6 +1283,10 @@ namespace Hospital_Management_System.Migrations
                     b.HasIndex("DispensedById");
 
                     b.HasIndex("DoctorId");
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.HasIndex("Status", "DispensedAt");
 
                     b.HasIndex("PatientId", "Status", "IsBilled")
                         .HasDatabaseName("ix_prescriptions_patient_status_billed");

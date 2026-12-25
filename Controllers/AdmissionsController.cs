@@ -15,17 +15,24 @@ namespace HospitalManagementSystem.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IAdmissionService _admissionService;
+        private readonly ILookupCacheService? _lookupCache;
 
-        public AdmissionsController(ApplicationDbContext context, IAdmissionService admissionService)
+        public AdmissionsController(
+            ApplicationDbContext context,
+            IAdmissionService admissionService,
+            ILookupCacheService? lookupCache = null)
         {
             _context = context;
             _admissionService = admissionService;
+            _lookupCache = lookupCache;
         }
 
         // GET: Admissions
         public async Task<IActionResult> Index()
         {
             var admissions = await _context.Admissions
+                .AsNoTracking()
+                .AsSplitQuery()
                 .Include(a => a.Patient)
                 .Include(a => a.AdmittingDoctor)
                 .Include(a => a.BedTransfers).ThenInclude(bt => bt.Bed)
@@ -37,7 +44,15 @@ namespace HospitalManagementSystem.Controllers
         // GET: Admissions/Create
         public async Task<IActionResult> Create()
         {
-            ViewData["DoctorId"] = new SelectList(_context.Users.Where(u => u.Role.RoleName == "Doctor"), "Id", "FullName");
+            var doctors = _lookupCache != null
+                ? await _lookupCache.GetDoctorsAsync()
+                : await _context.Users.AsNoTracking()
+                    .Where(u => u.Role.RoleName == "Doctor")
+                    .OrderBy(u => u.FullName)
+                    .Select(u => new DoctorLookupItem(u.Id, u.FullName, u.Category))
+                    .ToListAsync();
+
+            ViewData["DoctorId"] = new SelectList(doctors, "Id", "FullName");
 
             var availableBeds = await _admissionService.GetAvailableBedsAsync();
             ViewBag.AvailableBedsList = availableBeds

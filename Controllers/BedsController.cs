@@ -22,6 +22,7 @@ namespace HospitalManagementSystem.Controllers
         public async Task<IActionResult> Index()
         {
             var beds = await _context.Beds
+                .AsNoTracking()
                 .Include(b => b.BedTransfers)
                 .OrderBy(b => b.Category)
                 .ThenBy(b => b.BedNumber)

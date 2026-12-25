@@ -8,6 +8,8 @@ namespace HospitalManagementSystem.Models
 {
     [Index(nameof(CreatedAt))]
     [Index(nameof(AppointmentId))]
+    [Index(nameof(Status), nameof(DispensedAt))]
+    [Index(nameof(Status), nameof(CreatedAt))]
     public class Prescription
     {
         [Key]

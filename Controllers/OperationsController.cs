@@ -17,19 +17,23 @@ namespace HospitalManagementSystem.Controllers
     {
         private readonly ApplicationDbContext _context;
         private readonly IOperationSchedulingService _operationService;
+        private readonly ILookupCacheService? _lookupCache;
 
         public OperationsController(
             ApplicationDbContext context,
-            IOperationSchedulingService operationService)
+            IOperationSchedulingService operationService,
+            ILookupCacheService? lookupCache = null)
         {
             _context = context;
             _operationService = operationService;
+            _lookupCache = lookupCache;
         }
 
         // GET: Operations
         public async Task<IActionResult> Index()
         {
             var operations = await _context.Operations
+                .AsNoTracking()
                 .Include(o => o.Patient)
                 .Include(o => o.Surgeon)
                 .Include(o => o.OperatingTheatre)
@@ -45,6 +49,7 @@ namespace HospitalManagementSystem.Controllers
             if (id == null) return NotFound();
 
             var operation = await _context.Operations
+                .AsNoTracking()
                 .Include(o => o.Patient)
                 .Include(o => o.Surgeon)
                 .Include(o => o.OperatingTheatre)
@@ -55,10 +60,12 @@ namespace HospitalManagementSystem.Controllers
 
             var admission = operation.AdmissionId.HasValue
                 ? await _context.Admissions
+                    .AsNoTracking()
                     .Include(a => a.BedTransfers)
                         .ThenInclude(bt => bt.Bed)
                     .FirstOrDefaultAsync(a => a.Id == operation.AdmissionId.Value)
                 : await _context.Admissions
+                    .AsNoTracking()
                     .Include(a => a.BedTransfers)
                         .ThenInclude(bt => bt.Bed)
                     .Where(a => a.PatientId == operation.PatientId)
@@ -137,30 +144,41 @@ namespace HospitalManagementSystem.Controllers
         private async Task PopulateDropDownsAsync()
         {
             var patients = await _context.Patients
+                .AsNoTracking()
                 .OrderBy(p => p.FullName)
                 .Select(p => new { p.Id, Name = $"{p.FullName} ({p.Uhid})" })
                 .ToListAsync();
 
-            // Strictly restrict lead surgeons to Doctor role
-            var surgeons = await _context.Users
-                .Include(u => u.Role)
-                .Where(u => u.Role.RoleName == "Doctor")
-                .OrderBy(u => u.FullName)
+            // Strictly restrict lead surgeons to Doctor role (cached short-TTL lookup)
+            var doctorLookups = _lookupCache != null
+                ? await _lookupCache.GetDoctorsAsync()
+                : await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.Role.RoleName == "Doctor")
+                    .OrderBy(u => u.FullName)
+                    .Select(u => new DoctorLookupItem(u.Id, u.FullName, u.Category))
+                    .ToListAsync();
+
+            var surgeons = doctorLookups
                 .Select(u => new { u.Id, Name = $"Dr. {u.FullName} ({u.Category ?? "Surgeon"})" })
-                .ToListAsync();
+                .ToList();
 
             var availableBeds = await _context.Beds
+                .AsNoTracking()
                 .Where(b => (b.Category == BedCategory.ICU || b.Category == BedCategory.Cabin)
                          && !b.BedTransfers.Any(bt => bt.EndDate == null))
                 .OrderBy(b => b.BedNumber)
                 .Select(b => new { b.Id, Name = $"{b.BedNumber} ({b.Category}) - ৳{b.DailyRate:N0}/day" })
                 .ToListAsync();
 
-            var theatres = await _context.OperatingTheatres
-                .Where(ot => ot.IsActive)
-                .OrderBy(ot => ot.Id)
-                .Select(ot => ot.Name)
-                .ToListAsync();
+            var theatres = _lookupCache != null
+                ? await _lookupCache.GetActiveOperatingTheatresAsync()
+                : await _context.OperatingTheatres
+                    .AsNoTracking()
+                    .Where(ot => ot.IsActive)
+                    .OrderBy(ot => ot.Id)
+                    .Select(ot => ot.Name)
+                    .ToListAsync();
 
             ViewBag.Patients = new SelectList(patients, "Id", "Name");
             ViewBag.Surgeons = new SelectList(surgeons, "Id", "Name");

@@ -30,6 +30,7 @@ namespace HospitalManagementSystem.Controllers
             if (page < 1) page = 1;
 
             var query = _context.MedicalRecords
+                .AsNoTracking()
                 .Include(r => r.Patient)
                 .Include(r => r.Doctor)
                 .AsQueryable();
