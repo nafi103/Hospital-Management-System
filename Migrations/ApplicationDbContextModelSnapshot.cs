@@ -1369,10 +1369,6 @@ namespace Hospital_Management_System.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<string>("Permissions")
-                        .IsRequired()
-                        .HasColumnType("text");
-
                     b.Property<string>("RoleName")
                         .IsRequired()
                         .HasColumnType("text");
@@ -1389,7 +1385,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 1,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "All",
                             RoleName = "Admin",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
@@ -1397,7 +1392,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 2,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "Read, Write_Patient",
                             RoleName = "Doctor",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
@@ -1405,7 +1399,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 3,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "Read, Write_Admission",
                             RoleName = "Assistant",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
@@ -1413,7 +1406,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 4,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "Read, Write_Inventory",
                             RoleName = "Pharmacist",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
@@ -1421,7 +1413,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 5,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "Read, Write_Patient, Write_Admission, Write_Billing",
                             RoleName = "Receptionist",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         },
@@ -1429,7 +1420,6 @@ namespace Hospital_Management_System.Migrations
                         {
                             Id = 6,
                             CreatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc),
-                            Permissions = "Read_Own",
                             RoleName = "Patient",
                             UpdatedAt = new DateTime(2024, 1, 1, 0, 0, 0, 0, DateTimeKind.Utc)
                         });

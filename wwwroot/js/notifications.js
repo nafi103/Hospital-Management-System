@@ -9,10 +9,42 @@ $(document).ready(function () {
             .replace(/'/g, "&#39;");
     }
 
+    let sharedAudioCtx = null;
+
     function playDing() {
-        const ding = document.getElementById("dingSound");
-        if (ding && (audioUnlocked || (navigator.userActivation && navigator.userActivation.hasBeenActive))) {
-            ding.play().catch(function () { /* Audio blocked gracefully */ });
+        if (!(audioUnlocked || (navigator.userActivation && navigator.userActivation.hasBeenActive))) {
+            return;
+        }
+        try {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return;
+            if (!sharedAudioCtx) {
+                sharedAudioCtx = new AudioCtx();
+            }
+            if (sharedAudioCtx.state === "suspended") {
+                sharedAudioCtx.resume().catch(function () { /* ignore */ });
+            }
+
+            const now = sharedAudioCtx.currentTime;
+            // Gentle two-tone hospital chime (880 Hz -> 1174.66 Hz) synthesized locally with zero network dependency
+            [
+                { freq: 880, start: 0, duration: 0.14 },
+                { freq: 1174.66, start: 0.12, duration: 0.22 }
+            ].forEach(function (tone) {
+                const osc = sharedAudioCtx.createOscillator();
+                const gain = sharedAudioCtx.createGain();
+                osc.type = "sine";
+                osc.frequency.setValueAtTime(tone.freq, now + tone.start);
+                gain.gain.setValueAtTime(0.0001, now + tone.start);
+                gain.gain.exponentialRampToValueAtTime(0.14, now + tone.start + 0.02);
+                gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.duration);
+                osc.connect(gain);
+                gain.connect(sharedAudioCtx.destination);
+                osc.start(now + tone.start);
+                osc.stop(now + tone.start + tone.duration + 0.01);
+            });
+        } catch (_) {
+            /* Web Audio unavailable or blocked gracefully */
         }
     }
 

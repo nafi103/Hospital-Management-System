@@ -441,12 +441,6 @@ else
     <!-- Global Medical Record Quick-View Modal -->
     <partial name="_MedicalRecordQuickViewModal" />
 
-    @if (isAuthenticated && (User.IsInRole("Assistant") || User.IsInRole("Doctor")))
-    {
-        <!-- Audio for Ding (lazy-loaded only for clinical queue roles) -->
-        <audio id="dingSound" src="https://www.soundjay.com/misc/sounds/bell-ringing-05.mp3" preload="none"></audio>
-    }
-
     <script src="~/lib/jquery/dist/jquery.min.js"></script>
     <script src="~/lib/bootstrap/dist/js/bootstrap.bundle.min.js"></script>
     <script src="~/js/site.js" asp-append-version="true"></script>

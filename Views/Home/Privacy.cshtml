@@ -1,6 +1,45 @@
 ﻿@{
-    ViewData["Title"] = "Privacy Policy";
+    ViewData["Title"] = "Clinical Data & Privacy Policy";
 }
-<h1>@ViewData["Title"]</h1>
 
-<p>Use this page to detail your site's privacy policy.</p>
+<div class="container py-4" style="max-width: 860px;">
+    <div class="pro-card">
+        <div class="border-bottom pb-3 mb-4">
+            <h2 class="mb-1"><i class="bi bi-shield-lock text-primary me-2"></i>Nexus Hospital — Privacy &amp; Clinical Data Notice</h2>
+            <p class="text-muted mb-0">How patient health information (PHI), accounts, and clinical audit trails are protected in Nexus HMS.</p>
+        </div>
+
+        <div class="mb-4">
+            <h5 class="fw-semibold text-primary">1. Role-Based Access &amp; Patient Isolation</h5>
+            <p class="text-secondary mb-0">
+                Clinical records, vital signs, prescriptions, and invoices are strictly gated by role-based and care-team access controls.
+                Patients and legal guardians can only access their own records and linked pediatric dependents through claims-verified portal sessions.
+            </p>
+        </div>
+
+        <div class="mb-4">
+            <h5 class="fw-semibold text-primary">2. De-Identified AI Assistance</h5>
+            <p class="text-secondary mb-0">
+                Before any clinical summary or patient instruction sheet is sent to an external AI provider, direct patient identifiers
+                (names, UHIDs, phone numbers, and guardian contacts) are scrubbed and replaced with opaque placeholder tokens.
+                AI outputs require explicit physician review before acceptance or printing.
+            </p>
+        </div>
+
+        <div class="mb-4">
+            <h5 class="fw-semibold text-primary">3. Session Security &amp; Auditability</h5>
+            <p class="text-secondary mb-0">
+                Sessions use non-persistent, HttpOnly cookies validated against server-side security stamps with automatic idle expiration and brute-force lockout protection.
+                Financial settlements are recorded in an append-only, SHA-256 hash-chained ledger, and printed prescriptions carry tamper-evident HMAC-SHA256 verification codes.
+            </p>
+        </div>
+
+        <div>
+            <h5 class="fw-semibold text-primary">4. Data Retention</h5>
+            <p class="text-secondary mb-0">
+                Clinical and financial records are preserved under referential integrity constraints and soft-archiving so medical histories and billing audits are never silently destroyed.
+                For privacy inquiries or record corrections, contact the Nexus Hospital Front Desk or Administration.
+            </p>
+        </div>
+    </div>
+</div>

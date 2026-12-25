@@ -29,12 +29,12 @@ namespace HospitalManagementSystem.Tests.Fixtures
         public static async Task SeedBaselineDataAsync(ApplicationDbContext context)
         {
             var now = DateTime.UtcNow;
-            var adminRole = new Role { Id = 1, RoleName = "Admin", Permissions = "All", CreatedAt = now, UpdatedAt = now };
-            var doctorRole = new Role { Id = 2, RoleName = "Doctor", Permissions = "Doctor", CreatedAt = now, UpdatedAt = now };
-            var assistantRole = new Role { Id = 3, RoleName = "Assistant", Permissions = "Assistant", CreatedAt = now, UpdatedAt = now };
-            var receptionistRole = new Role { Id = 4, RoleName = "Receptionist", Permissions = "Receptionist", CreatedAt = now, UpdatedAt = now };
-            var pharmacistRole = new Role { Id = 5, RoleName = "Pharmacist", Permissions = "Pharmacist", CreatedAt = now, UpdatedAt = now };
-            var patientRole = new Role { Id = 6, RoleName = "Patient", Permissions = "Patient", CreatedAt = now, UpdatedAt = now };
+            var adminRole = new Role { Id = 1, RoleName = "Admin", CreatedAt = now, UpdatedAt = now };
+            var doctorRole = new Role { Id = 2, RoleName = "Doctor", CreatedAt = now, UpdatedAt = now };
+            var assistantRole = new Role { Id = 3, RoleName = "Assistant", CreatedAt = now, UpdatedAt = now };
+            var receptionistRole = new Role { Id = 4, RoleName = "Receptionist", CreatedAt = now, UpdatedAt = now };
+            var pharmacistRole = new Role { Id = 5, RoleName = "Pharmacist", CreatedAt = now, UpdatedAt = now };
+            var patientRole = new Role { Id = 6, RoleName = "Patient", CreatedAt = now, UpdatedAt = now };
 
             context.Roles.AddRange(adminRole, doctorRole, assistantRole, receptionistRole, pharmacistRole, patientRole);
 
