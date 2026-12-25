@@ -56,7 +56,7 @@
             </div>
         </div>
         <div class="d-flex align-items-center gap-2">
-            <form asp-action="ReturnToWaitingRoom" asp-route-id="@Model.Appointment.Id" method="post" class="d-inline" onsubmit="return confirm('Return this patient to the waiting room queue?');">
+            <form asp-action="ReturnToWaitingRoom" asp-route-id="@Model.Appointment.Id" method="post" class="d-inline" onsubmit="if (confirm('Return this patient to the waiting room queue?')) { isEncounterSubmitting = true; return true; } return false;">
                 <button type="submit" class="btn btn-outline-warning btn-sm py-1">
                     <i class="bi bi-arrow-return-left me-1"></i> Return to Queue
                 </button>
@@ -66,6 +66,21 @@
             </button>
         </div>
     </div>
+
+    @if (TempData["SuccessMessage"] != null)
+    {
+        <div class="alert alert-success alert-dismissible fade show rounded-0 mb-0 py-2 px-3 small" role="alert">
+            <i class="bi bi-check-circle-fill me-1"></i> @TempData["SuccessMessage"]
+            <button type="button" class="btn-close btn-sm py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
+    @if (TempData["ErrorMessage"] != null)
+    {
+        <div class="alert alert-danger alert-dismissible fade show rounded-0 mb-0 py-2 px-3 small" role="alert">
+            <i class="bi bi-exclamation-triangle-fill me-1"></i> @TempData["ErrorMessage"]
+            <button type="button" class="btn-close btn-sm py-2" data-bs-dismiss="alert" aria-label="Close"></button>
+        </div>
+    }
 
     <!-- OMNIPRESENT PATIENT SAFETY STRIP -->
     <div class="cockpit-top-strip">
@@ -85,9 +100,9 @@
                 }
                 @if (Model.ActiveMedications.Any())
                 {
-                    <div class="mt-1">
+                    <div class="mt-1" id="topActiveRegimensPill">
                         <span class="badge bg-secondary-subtle text-secondary border border-secondary-subtle" style="font-size: 0.7rem;">
-                            <i class="bi bi-capsule me-1"></i>@Model.ActiveMedications.Count Active Regimens
+                            <i class="bi bi-capsule me-1"></i><span class="active-regimens-count">@Model.ActiveMedications.Count</span> Active Regimens
                         </span>
                     </div>
                 }
@@ -258,41 +273,36 @@
                     <h6 class="fw-bold mb-0 text-strong">
                         <i class="bi bi-capsule me-1 text-primary"></i>Active Regimens
                     </h6>
-                    <span class="badge bg-secondary bg-opacity-10 text-muted font-mono-data">@Model.ActiveMedications.Count</span>
+                    <span class="badge bg-secondary bg-opacity-10 text-muted font-mono-data active-regimens-count">@Model.ActiveMedications.Count</span>
                 </div>
 
-                @if (Model.ActiveMedications.Any())
-                {
-                    <div class="d-flex flex-column gap-2" style="font-size: 0.8125rem;">
-                        @foreach (var med in Model.ActiveMedications)
-                        {
-                            <div class="p-2 rounded bg-surface-sunken border">
-                                <div class="d-flex justify-content-between align-items-start">
-                                    <div>
-                                        <div class="fw-bold text-strong">@med.MedicineName</div>
-                                        <small class="text-muted d-block">@med.GenericName</small>
-                                    </div>
-                                    <form asp-controller="Prescriptions" asp-action="Discontinue" asp-route-id="@med.PrescriptionId" method="post" class="d-inline" onsubmit="return confirmDiscontinueActiveMed(this, '@med.MedicineName');">
-                                        <input type="hidden" name="reason" value="Discontinued during consultation" />
-                                        <button type="submit" class="btn btn-outline-warning btn-sm py-0 px-1" title="Discontinue Therapy" style="font-size: 0.7rem;">
-                                            Discontinue
-                                        </button>
-                                    </form>
+                <div id="activeRegimensList" class="d-flex flex-column gap-2 @(Model.ActiveMedications.Any() ? "" : "d-none")" style="font-size: 0.8125rem;">
+                    @foreach (var med in Model.ActiveMedications)
+                    {
+                        <div class="p-2 rounded bg-surface-sunken border active-regimen-card" data-prescription-id="@med.PrescriptionId">
+                            <div class="d-flex justify-content-between align-items-start">
+                                <div>
+                                    <div class="fw-bold text-strong">@med.MedicineName</div>
+                                    <small class="text-muted d-block">@med.GenericName</small>
                                 </div>
-                                <div class="d-flex justify-content-between align-items-center mt-1 text-muted" style="font-size: 0.72rem;">
-                                    <span>Dispensed @med.PrescribedOrDispensedAt.ToHospitalTime().ToString("MMM dd")</span>
-                                    <span>@(med.DurationDays.HasValue ? $"{med.DurationDays}d course" : "Ongoing")</span>
-                                </div>
+                                <form asp-controller="Prescriptions" asp-action="Discontinue" asp-route-id="@med.PrescriptionId" method="post" class="d-inline" data-med-name="@med.MedicineName" data-prescription-id="@med.PrescriptionId" onsubmit="return confirmDiscontinueActiveMed(this);">
+                                    <input type="hidden" name="reason" value="Discontinued during consultation" />
+                                    <input type="hidden" name="returnUrl" value="@Url.Action("Cockpit", "DoctorDashboard", new { id = Model.Appointment.Id })" />
+                                    <button type="submit" class="btn btn-outline-warning btn-sm py-0 px-1" title="Discontinue Therapy" style="font-size: 0.7rem;">
+                                        Discontinue
+                                    </button>
+                                </form>
                             </div>
-                        }
-                    </div>
-                }
-                else
-                {
-                    <div class="text-center py-2 text-muted" style="font-size: 0.8125rem;">
-                        <span>No active regimens in last 30 days.</span>
-                    </div>
-                }
+                            <div class="d-flex justify-content-between align-items-center mt-1 text-muted" style="font-size: 0.72rem;">
+                                <span>Dispensed @med.PrescribedOrDispensedAt.ToHospitalTime().ToString("MMM dd")</span>
+                                <span>@(med.DurationDays.HasValue ? $"{med.DurationDays}d course" : "Ongoing")</span>
+                            </div>
+                        </div>
+                    }
+                </div>
+                <div id="activeRegimensEmptyState" class="text-center py-2 text-muted @(Model.ActiveMedications.Any() ? "d-none" : "")" style="font-size: 0.8125rem;">
+                    <span>No active regimens in last 30 days.</span>
+                </div>
             </div>
 
             <!-- 3. Encounter History -->
@@ -437,16 +447,13 @@
     <div class="medicine-row bg-white border rounded-3 p-3 shadow-sm transition-all hover-border-primary" data-index="{index}">
         <input type="hidden" name="PrescriptionItems.Index" value="{index}" />
         <div class="row g-2 align-items-center mb-2">
-            <div class="col-md-7 position-relative">
+            <div class="col-md-11 position-relative">
                 <input type="hidden" name="PrescriptionItems[{index}].MedicineId" class="medicine-id-input" required />
                 <div class="input-group">
                     <span class="input-group-text bg-light"><i class="bi bi-search text-muted"></i></span>
                     <input type="text" class="form-control medicine-search-input fw-bold" placeholder="Type medicine or generic name..." autocomplete="off" required />
                 </div>
                 <div class="list-group position-absolute w-100 shadow mt-1 medicine-search-results" style="z-index: 1060; display: none; max-height: 220px; overflow-y: auto;"></div>
-            </div>
-            <div class="col-md-4 text-end">
-                <span class="stock-badge badge bg-light text-secondary border border-secondary-subtle py-2 px-2 d-none"></span>
             </div>
             <div class="col-md-1 text-end">
                 <button type="button" class="btn btn-sm btn-outline-danger rounded-circle remove-row-btn" title="Remove">
@@ -455,41 +462,44 @@
             </div>
         </div>
 
-        <div class="row g-2 align-items-center mb-2">
+        <div class="row g-2 align-items-end mb-2">
             <div class="col-md-5">
                 <label class="form-label small text-muted mb-0" style="font-size: 0.72rem;">Dose (Morn + Aft + Eve)</label>
                 <div class="input-group input-group-sm">
-                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseMorning" class="form-control text-center px-1" value="1" title="Morning" />
+                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseMorning" class="form-control text-center px-1 dose-morning" value="1" title="Morning" />
                     <span class="input-group-text px-1 text-muted">+</span>
-                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseAfternoon" class="form-control text-center px-1" value="0" title="Afternoon" />
+                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseAfternoon" class="form-control text-center px-1 dose-afternoon" value="0" title="Afternoon" />
                     <span class="input-group-text px-1 text-muted">+</span>
-                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseEvening" class="form-control text-center px-1" value="1" title="Evening" />
-                    <select name="PrescriptionItems[{index}].DoseUnit" class="form-select flex-grow-0" style="width: 80px;">
+                    <input type="number" step="0.5" min="0" name="PrescriptionItems[{index}].DoseEvening" class="form-control text-center px-1 dose-evening" value="1" title="Evening" />
+                    <select name="PrescriptionItems[{index}].DoseUnit" class="form-select flex-grow-0 dose-unit" style="width: 82px;">
                         <option value="Tablet" selected>Tab</option>
                         <option value="Capsule">Cap</option>
                         <option value="Ml">ml</option>
                         <option value="Drops">Drops</option>
                         <option value="Puff">Puff</option>
+                        <option value="Application">App</option>
                     </select>
                 </div>
             </div>
             <div class="col-md-2">
-                <label class="form-label small text-muted mb-0" style="font-size: 0.72rem;">Quantity</label>
-                <input type="number" name="PrescriptionItems[{index}].Quantity" class="form-control form-control-sm text-center qty-input" min="1" value="10" required />
-            </div>
-            <div class="col-md-2">
                 <label class="form-label small text-muted mb-0" style="font-size: 0.72rem;">Days</label>
-                <input type="number" name="PrescriptionItems[{index}].DurationDays" class="form-control form-control-sm text-center" min="1" value="5" />
+                <input type="number" name="PrescriptionItems[{index}].DurationDays" class="form-control form-control-sm text-center duration-days" min="1" value="5" required />
             </div>
             <div class="col-md-3">
                 <label class="form-label small text-muted mb-0" style="font-size: 0.72rem;">Route</label>
                 <select name="PrescriptionItems[{index}].Route" class="form-select form-select-sm">
                     <option value="Oral" selected>Oral</option>
-                    <option value="IV">IV</option>
-                    <option value="IM">IM</option>
                     <option value="Topical">Topical</option>
-                    <option value="Inhalation">Inhalation</option>
+                    <option value="Injection">Injection</option>
+                    <option value="Drops">Drops</option>
+                    <option value="Inhaled">Inhaled</option>
+                    <option value="Other">Other</option>
                 </select>
+            </div>
+            <div class="col-md-2">
+                <label class="form-label small text-muted mb-0 d-block text-center" style="font-size: 0.72rem;">Auto Qty</label>
+                <input type="hidden" name="PrescriptionItems[{index}].Quantity" class="qty-input" value="10" />
+                <span class="auto-qty-badge badge bg-primary bg-opacity-10 text-primary border border-primary-subtle w-100 py-2 font-mono-data">10 Tab</span>
             </div>
         </div>
 
@@ -509,11 +519,11 @@
 
 @section Scripts {
     <script>
-        // Formulary dataset for fast client autocomplete
+        // Formulary dataset for fast client autocomplete (stock is pharmacy-only, not exposed to doctors)
         var allMedicines = [
             @foreach (var m in Model.FormularyMedicines)
             {
-                <text>{ id: @m.Id, name: '@Html.Raw(m.Name.Replace("'", "\\'"))', generic: '@Html.Raw(m.GenericName.Replace("'", "\\'"))', display: '@Html.Raw(m.DisplayName.Replace("'", "\\'"))', stock: @m.StockQuantity },</text>
+                <text>{ id: @m.Id, name: '@Html.Raw(m.Name.Replace("'", "\\'"))', generic: '@Html.Raw(m.GenericName.Replace("'", "\\'"))', display: '@Html.Raw(m.DisplayName.Replace("'", "\\'"))' },</text>
             }
         ];
 
@@ -551,14 +561,48 @@
             return ids;
         }
 
+        function recalcCockpitRowQuantity($row) {
+            var m = Math.max(0, parseFloat($row.find('.dose-morning').val()) || 0);
+            var a = Math.max(0, parseFloat($row.find('.dose-afternoon').val()) || 0);
+            var e = Math.max(0, parseFloat($row.find('.dose-evening').val()) || 0);
+            var days = Math.max(1, parseInt($row.find('.duration-days').val(), 10) || 1);
+            var unit = $row.find('.dose-unit').val() || 'Tablet';
+
+            var isSolid = (unit === 'Tablet' || unit === 'Capsule');
+            var qty = 1;
+            var label = '1 Pack';
+
+            if (isSolid) {
+                var daily = m + a + e;
+                qty = daily > 0 ? Math.max(1, Math.ceil(daily * days)) : days;
+                qty = Math.min(10000, qty);
+                label = qty + (unit === 'Capsule' ? ' Cap' : ' Tab');
+            }
+
+            $row.find('.qty-input').val(qty);
+            $row.find('.auto-qty-badge').text(label);
+        }
+
         $('#btnAddMedicineRow').click(function() {
             var template = $('#medicineRowTemplate').html().replace(/{index}/g, rowIndex);
             var $row = $(template);
+            recalcCockpitRowQuantity($row);
             $row.hide();
-            $('#medicinesListContainer').append($row);
-            $row.slideDown(200);
+            $('#medicinesListContainer').prepend($row);
             rowIndex++;
+            reindexRows();
             refreshEmptyState();
+            $row.slideDown(200, function() {
+                $row.find('.medicine-search-input').focus();
+            });
+        });
+
+        $(document).on('input change', '.dose-morning, .dose-afternoon, .dose-evening, .dose-unit, .duration-days', function() {
+            var $row = $(this).closest('.medicine-row');
+            recalcCockpitRowQuantity($row);
+            if ($row.find('.medicine-id-input').val()) {
+                checkRealTimeSafety();
+            }
         });
 
         $(document).on('click', '.remove-row-btn', function() {
@@ -594,23 +638,9 @@
             } else {
                 matches.slice(0, 10).forEach(function(m) {
                     var isAlreadySelected = selectedIds.includes(m.id);
-                    var isOutOfStock = m.stock <= 0;
-                    var stockBadge = !isOutOfStock
-                        ? '<span class="badge bg-light text-secondary border">Stock: ' + m.stock + '</span>'
-                        : '<span class="badge bg-danger text-white"><i class="bi bi-x-circle me-1"></i>Out of Stock</span>';
-
-                    var altHtml = '';
-                    if (isOutOfStock) {
-                        var alt = allMedicines.find(function(a) {
-                            return a.generic && m.generic && a.generic.toLowerCase() === m.generic.toLowerCase() && a.stock > 0 && a.id !== m.id;
-                        });
-                        if (alt) {
-                            altHtml = '<div class="small text-success mt-1"><i class="bi bi-arrow-right-circle me-1"></i>In-stock alternative: <strong>' + alt.name + '</strong> (' + alt.stock + ' in stock)</div>';
-                        }
-                    }
 
                     var $item = $('<a href="#" class="list-group-item list-group-item-action py-2"></a>')
-                        .html('<div class="d-flex justify-content-between align-items-center"><div><strong>' + m.name + '</strong> <small class="text-muted">(' + m.generic + ')</small></div> ' + stockBadge + '</div>' + altHtml)
+                        .html('<div class="d-flex justify-content-between align-items-center"><div><strong>' + m.name + '</strong> <small class="text-muted">(' + m.generic + ')</small></div></div>')
                         .click(function(e) {
                             e.preventDefault();
                             if (isAlreadySelected) {
@@ -625,13 +655,6 @@
 
                             $row.find('.medicine-id-input').val(m.id);
                             $row.find('.medicine-search-input').val(m.name);
-                            var $badge = $row.find('.stock-badge');
-                            $badge.html('<i class="bi bi-box-seam me-1"></i>Stock: ' + m.stock).removeClass('d-none');
-                            if (m.stock <= 0) {
-                                $badge.addClass('bg-danger text-white').removeClass('bg-light text-secondary');
-                            } else {
-                                $badge.removeClass('bg-danger text-white').addClass('bg-light text-secondary');
-                            }
                             $container.hide();
                             checkRealTimeSafety();
                         });
@@ -743,18 +766,78 @@
             }
         });
 
-        function confirmDiscontinueActiveMed(form, medName) {
+        function confirmDiscontinueActiveMed(form) {
+            var medName = form.getAttribute('data-med-name') || 'this medication';
+            var rxId = form.getAttribute('data-prescription-id');
+            var btn = form.querySelector('button[type="submit"]');
+
             Swal.fire({
                 title: 'Discontinue ' + medName + '?',
-                text: 'This will halt active therapy and exclude it from future drug interaction warnings.',
+                text: 'This will halt active therapy without resetting your consultation notes or new prescription items.',
                 icon: 'warning',
                 showCancelButton: true,
                 confirmButtonColor: '#ffc107',
                 cancelButtonColor: '#6c757d',
                 confirmButtonText: 'Yes, discontinue'
-            }).then((result) => {
-                if (result.isConfirmed) {
-                    form.submit();
+            }).then(async (result) => {
+                if (!result.isConfirmed) return;
+
+                if (btn) {
+                    btn.disabled = true;
+                    btn.innerHTML = '<span class="spinner-border spinner-border-sm"></span>';
+                }
+
+                try {
+                    const response = await fetch(form.action, {
+                        method: 'POST',
+                        body: new FormData(form),
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+
+                    let payload = null;
+                    try { payload = await response.json(); } catch (_) { }
+
+                    if (!response.ok || !payload || !payload.ok) {
+                        throw new Error((payload && payload.error) ? payload.error : 'Unable to discontinue medication.');
+                    }
+
+                    // Remove all active regimen cards belonging to this prescription without reloading the page
+                    var $cards = rxId
+                        ? $('.active-regimen-card[data-prescription-id="' + rxId + '"]')
+                        : $(form).closest('.active-regimen-card');
+
+                    $cards.slideUp(180, function () {
+                        $(this).remove();
+                        var remaining = $('#activeRegimensList .active-regimen-card').length;
+                        $('.active-regimens-count').text(remaining);
+                        if (remaining === 0) {
+                            $('#activeRegimensList').addClass('d-none');
+                            $('#activeRegimensEmptyState').removeClass('d-none');
+                            $('#topActiveRegimensPill').addClass('d-none');
+                        }
+                        // Re-evaluate clinical safety immediately so duplicate-therapy/DDI warnings clear live
+                        checkRealTimeSafety();
+                    });
+
+                    Swal.fire({
+                        toast: true,
+                        position: 'top-end',
+                        icon: 'success',
+                        title: payload.message || (medName + ' discontinued.'),
+                        showConfirmButton: false,
+                        timer: 3500,
+                        timerProgressBar: true
+                    });
+                } catch (err) {
+                    if (btn) {
+                        btn.disabled = false;
+                        btn.textContent = 'Discontinue';
+                    }
+                    Swal.fire({
+                        icon: 'error',
+                        title: 'Discontinue Failed',
+                        text: err && err.message ? err.message : 'Unable to discontinue medication.'
+                    });
                 }
             });
             return false;
@@ -775,6 +858,7 @@
                 }
             }).then((result) => {
                 if (result.isConfirmed) {
+                    isEncounterSubmitting = true;
                     $('#cancelAppointmentIdInput').val(appointmentId);
                     $('#cancelReasonInput').val(result.value);
                     $('#cancelWalkoutForm').submit();

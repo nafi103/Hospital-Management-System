@@ -105,12 +105,15 @@ namespace HospitalManagementSystem.Services
                     .ToListAsync(ct);
 
             var activeMedications = await GetActiveMedicationsAsync(patientId, ct);
+            // Stock levels are pharmacist-only; doctors see purely clinical safety checks (allergies, DDI, duplicates, pediatric dosing).
             return PrescriptionSafetyChecker.Check(
                 patient.IsPediatric,
                 allergies,
                 items,
                 requestedMedicines.Concat(alternatives).ToList(),
-                activeMedications);
+                activeMedications)
+                .Where(w => !string.Equals(w.Category, "Insufficient Stock", StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
 
         public async Task<ConsultationResult> CompleteConsultationAsync(
@@ -143,6 +146,21 @@ namespace HospitalManagementSystem.Services
 
             if (model.PrescriptionItems != null && model.PrescriptionItems.Count > 0)
             {
+                // Auto-calculate quantities from structured dosing schedule + duration when applicable
+                foreach (var item in model.PrescriptionItems)
+                {
+                    var dailyDose = Math.Max(0m, item.DoseMorning) + Math.Max(0m, item.DoseAfternoon) + Math.Max(0m, item.DoseEvening);
+                    var hasSolidSchedule = (item.DoseUnit == DoseUnit.Tablet || item.DoseUnit == DoseUnit.Capsule)
+                                        && dailyDose > 0m
+                                        && item.DurationDays.HasValue
+                                        && item.DurationDays.Value > 0;
+                    if (hasSolidSchedule || item.Quantity <= 0)
+                    {
+                        item.Quantity = PrescriptionItem.CalculateQuantity(
+                            item.DoseMorning, item.DoseAfternoon, item.DoseEvening, item.DurationDays, item.DoseUnit);
+                    }
+                }
+
                 if (model.PrescriptionItems.Any(i => i.Quantity <= 0 || i.Quantity > 10000))
                 {
                     return new ConsultationResult(false, ErrorMessage: "Each medicine quantity must be between 1 and 10,000.");

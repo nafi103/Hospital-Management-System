@@ -147,7 +147,8 @@ namespace HospitalManagementSystem.Tests.Integration
 
             var tag = Guid.NewGuid().ToString("N")[..6].ToUpperInvariant();
             var patient = await _fixture.EnsureTestPatientAsync(tag);
-            var baseStart = new DateTime(2030, 5, 10, 10, 0, 0, DateTimeKind.Utc).AddDays(Random.Shared.Next(1, 300));
+            var baseStart = new DateTime(2030, 5, 10, 10, 0, 0, DateTimeKind.Utc)
+                .AddHours(Random.Shared.Next(1, 500_000));
 
             await using (var ctx1 = _fixture.CreateContext())
             {

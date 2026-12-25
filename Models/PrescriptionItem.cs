@@ -43,6 +43,34 @@ namespace HospitalManagementSystem.Models
         [NotMapped]
         public decimal DailyDoseTotal => DoseMorning + DoseAfternoon + DoseEvening;
 
+        /// <summary>
+        /// Computes total dispense units from the structured dosing schedule and duration.
+        /// Countable solid units (Tablet, Capsule) compute ceil(dailyDose * days);
+        /// liquid, topical, drop, and inhaler formulations default to 1 bottle/tube/inhaler pack.
+        /// </summary>
+        public static int CalculateQuantity(
+            decimal doseMorning,
+            decimal doseAfternoon,
+            decimal doseEvening,
+            int? durationDays,
+            DoseUnit doseUnit)
+        {
+            if (doseUnit != DoseUnit.Tablet && doseUnit != DoseUnit.Capsule)
+            {
+                return 1;
+            }
+
+            var dailyDose = Math.Max(0m, doseMorning) + Math.Max(0m, doseAfternoon) + Math.Max(0m, doseEvening);
+            var days = durationDays.HasValue && durationDays.Value > 0 ? durationDays.Value : 1;
+
+            if (dailyDose <= 0m)
+            {
+                return Math.Clamp(days, 1, 10000);
+            }
+
+            return Math.Clamp((int)Math.Ceiling(dailyDose * days), 1, 10000);
+        }
+
         [NotMapped]
         public string DoseDisplay =>
             $"{DoseMorning.ToString("0.##", CultureInfo.InvariantCulture)}+{DoseAfternoon.ToString("0.##", CultureInfo.InvariantCulture)}+{DoseEvening.ToString("0.##", CultureInfo.InvariantCulture)} {DoseUnit}";

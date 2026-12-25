@@ -490,5 +490,181 @@ namespace HospitalManagementSystem.Tests.Integration
             Assert.NotNull(dashboardCtrl.TempData["ErrorMessage"]);
             Assert.Contains("error occurred while binding prescription items", dashboardCtrl.TempData["ErrorMessage"]!.ToString()!);
         }
+
+        [Fact]
+        public async Task Discontinue_FromCockpitWithReturnUrl_RedirectsBackToCockpitAndCancelsPendingOrDiscontinuesDispensed()
+        {
+            var (context, _, prescriptionsCtrl) = await CreateSetupAsync(10);
+
+            var pendingRx = new Prescription
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                Status = PrescriptionStatus.PendingPharmacy,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow,
+                PrescriptionItems = new List<PrescriptionItem>
+                {
+                    new() { MedicineId = 1, Quantity = 10, UnitPrice = 2m, DurationDays = 5 }
+                }
+            };
+            var dispensedRx = new Prescription
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                Status = PrescriptionStatus.Dispensed,
+                DispensedAt = DateTime.UtcNow.AddDays(-1),
+                CreatedAt = DateTime.UtcNow.AddDays(-1),
+                UpdatedAt = DateTime.UtcNow.AddDays(-1),
+                PrescriptionItems = new List<PrescriptionItem>
+                {
+                    new() { MedicineId = 2, Quantity = 6, UnitPrice = 3m, DurationDays = 5 }
+                }
+            };
+            context.Prescriptions.AddRange(pendingRx, dispensedRx);
+            await context.SaveChangesAsync();
+
+            // Minimal IUrlHelper stub that validates local URLs cleanly
+            prescriptionsCtrl.Url = new SimpleLocalUrlHelper();
+
+            var cockpitUrl = "/DoctorDashboard/Cockpit/42";
+
+            // Pending active regimen -> cancelled and redirected straight back to Cockpit
+            var r1 = await prescriptionsCtrl.Discontinue(pendingRx.Id, "Discontinued during consultation", cockpitUrl);
+            var local1 = Assert.IsType<LocalRedirectResult>(r1);
+            Assert.Equal(cockpitUrl, local1.Url);
+            Assert.Equal(PrescriptionStatus.Cancelled, (await context.Prescriptions.AsNoTracking().FirstAsync(p => p.Id == pendingRx.Id)).Status);
+
+            // Dispensed active regimen -> discontinued and redirected straight back to Cockpit
+            var r2 = await prescriptionsCtrl.Discontinue(dispensedRx.Id, "Discontinued during consultation", cockpitUrl);
+            var local2 = Assert.IsType<LocalRedirectResult>(r2);
+            Assert.Equal(cockpitUrl, local2.Url);
+            Assert.Equal(PrescriptionStatus.Discontinued, (await context.Prescriptions.AsNoTracking().FirstAsync(p => p.Id == dispensedRx.Id)).Status);
+
+            // AJAX request from Cockpit returns JSON without full-page redirect (preserves unsaved form inputs)
+            var ajaxRx = new Prescription
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                Status = PrescriptionStatus.Dispensed,
+                DispensedAt = DateTime.UtcNow.AddDays(-1),
+                CreatedAt = DateTime.UtcNow.AddDays(-1),
+                UpdatedAt = DateTime.UtcNow.AddDays(-1),
+                PrescriptionItems = new List<PrescriptionItem>
+                {
+                    new() { MedicineId = 1, Quantity = 6, UnitPrice = 2m, DurationDays = 5 }
+                }
+            };
+            context.Prescriptions.Add(ajaxRx);
+            await context.SaveChangesAsync();
+
+            prescriptionsCtrl.ControllerContext.HttpContext.Request.Headers["X-Requested-With"] = "XMLHttpRequest";
+            var ajaxResult = await prescriptionsCtrl.Discontinue(ajaxRx.Id, "Discontinued via AJAX", cockpitUrl);
+            var jsonResult = Assert.IsType<JsonResult>(ajaxResult);
+            var jsonText = System.Text.Json.JsonSerializer.Serialize(jsonResult.Value);
+            Assert.Contains("\"ok\":true", jsonText);
+            Assert.Equal(PrescriptionStatus.Discontinued, (await context.Prescriptions.AsNoTracking().FirstAsync(p => p.Id == ajaxRx.Id)).Status);
+        }
+
+        [Fact]
+        public async Task DoctorPrescribing_OutOfStockMedicine_DoesNotExposeStockWarningToDoctor()
+        {
+            var (context, _, prescriptionsCtrl) = await CreateSetupAsync(10);
+
+            var zeroStockMed = new Medicine
+            {
+                Id = 99,
+                Name = "ZeroStockMed 500mg",
+                GenericName = "UniqueGeneric",
+                Strength = "500mg",
+                UnitPrice = 10m,
+                StockQuantity = 0,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Medicines.Add(zeroStockMed);
+            await context.SaveChangesAsync();
+
+            var json = System.Text.Json.JsonSerializer.Serialize(new[]
+            {
+                new { medicineId = 99, quantity = 10, doseUnit = "Tablet" }
+            });
+            var result = await prescriptionsCtrl.CheckSafety(100, json);
+            var jsonResult = Assert.IsType<JsonResult>(result);
+            var serialized = System.Text.Json.JsonSerializer.Serialize(jsonResult.Value);
+            Assert.DoesNotContain("Insufficient Stock", serialized);
+        }
+
+        [Fact]
+        public async Task CompleteConsultation_AutoCalculatesQuantityFromScheduleAndDuration()
+        {
+            var (context, dashboardCtrl, _) = await CreateSetupAsync(10);
+
+            var syrupMed = new Medicine
+            {
+                Id = 98,
+                Name = "Ambrox Syrup",
+                GenericName = "Ambroxol",
+                Strength = "15mg/5ml",
+                UnitPrice = 60m,
+                StockQuantity = 30,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Medicines.Add(syrupMed);
+
+            var appt = new Appointment
+            {
+                PatientId = 100,
+                DoctorId = 10,
+                AppointmentDatetime = DateTime.UtcNow,
+                EndTime = DateTime.UtcNow.AddMinutes(15),
+                Status = AppointmentStatus.InConsultation,
+                ReasonForVisit = "Fever",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Appointments.Add(appt);
+            await context.SaveChangesAsync();
+
+            var submitModel = new ClinicalCockpitSubmitModel
+            {
+                AppointmentId = appt.Id,
+                PatientId = 100,
+                Diagnosis = "Viral Fever",
+                PrescriptionItems = new List<CockpitPrescriptionItemInput>
+                {
+                    // 1+1+1 Tablet x 5 days -> auto 15 (even if Quantity passed as 0)
+                    new() { MedicineId = 1, Quantity = 0, DoseMorning = 1m, DoseAfternoon = 1m, DoseEvening = 1m, DoseUnit = DoseUnit.Tablet, DurationDays = 5, Route = MedicationRoute.Oral },
+                    // 5+0+5 Ml (syrup) x 5 days -> auto 1 bottle/pack
+                    new() { MedicineId = syrupMed.Id, Quantity = 0, DoseMorning = 5m, DoseAfternoon = 0m, DoseEvening = 5m, DoseUnit = DoseUnit.Ml, DurationDays = 5, Route = MedicationRoute.Oral }
+                }
+            };
+
+            var result = await dashboardCtrl.CompleteConsultation(submitModel);
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal("Index", redirect.ActionName);
+
+            var rx = await context.Prescriptions
+                .AsNoTracking()
+                .Include(p => p.PrescriptionItems)
+                .FirstAsync(p => p.AppointmentId == appt.Id);
+
+            var solidItem = rx.PrescriptionItems.First(i => i.MedicineId == 1);
+            var liquidItem = rx.PrescriptionItems.First(i => i.MedicineId == syrupMed.Id);
+            Assert.Equal(15, solidItem.Quantity);
+            Assert.Equal(1, liquidItem.Quantity);
+            Assert.Equal(2, PrescriptionItem.CalculateQuantity(0.5m, 0m, 0m, 3, DoseUnit.Tablet)); // ceil(1.5) = 2
+        }
+
+        private sealed class SimpleLocalUrlHelper : Microsoft.AspNetCore.Mvc.IUrlHelper
+        {
+            public ActionContext ActionContext => new();
+            public string? Action(Microsoft.AspNetCore.Mvc.Routing.UrlActionContext actionContext) => null;
+            public string? Content(string? contentPath) => contentPath;
+            public bool IsLocalUrl(string? url) => !string.IsNullOrEmpty(url) && url.StartsWith("/") && !url.StartsWith("//");
+            public string? Link(string? routeName, object? values) => null;
+            public string? RouteUrl(Microsoft.AspNetCore.Mvc.Routing.UrlRouteContext routeContext) => null;
+        }
     }
 }

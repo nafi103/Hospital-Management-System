@@ -130,11 +130,11 @@ namespace HospitalManagementSystem.Controllers
             // stock/substitution warning unreachable: a doctor can never be warned about
             // prescribing something they were never allowed to select in the first place.
             var medicines = _context.Medicines
+                .AsNoTracking()
                 .Select(m => new {
                     m.Id,
                     DisplayName = m.Name + " (৳" + m.UnitPrice.ToString("0.00") + ")",
                     m.UnitPrice,
-                    m.StockQuantity,
                     m.GenericName
                 }).ToList();
 
@@ -297,7 +297,11 @@ namespace HospitalManagementSystem.Controllers
 
             var activeMedications = await GetActiveMedicationsAsync(patientId);
 
-            return PrescriptionSafetyChecker.Check(patient.IsPediatric, allergies, items, allMedicines, activeMedications);
+            // Stock levels are pharmacist-only; doctors see purely clinical safety checks (allergies, DDI, duplicates, pediatric dosing).
+            return PrescriptionSafetyChecker
+                .Check(patient.IsPediatric, allergies, items, allMedicines, activeMedications)
+                .Where(w => !string.Equals(w.Category, "Insufficient Stock", StringComparison.OrdinalIgnoreCase))
+                .ToList();
         }
 
         // POST: Prescriptions/Create
@@ -323,10 +327,24 @@ namespace HospitalManagementSystem.Controllers
                 ModelState.AddModelError(nameof(prescription.PatientId), "Selected patient does not exist.");
             }
 
-            // Validate item quantities and deduplication safety check
+            // Auto-calculate quantities from structured dosing schedule + duration when applicable
             var medicineLookup = new Dictionary<int, Medicine>();
             if (PrescriptionItems != null && PrescriptionItems.Count > 0)
             {
+                foreach (var item in PrescriptionItems)
+                {
+                    var dailyDose = Math.Max(0m, item.DoseMorning) + Math.Max(0m, item.DoseAfternoon) + Math.Max(0m, item.DoseEvening);
+                    var hasSolidSchedule = (item.DoseUnit == DoseUnit.Tablet || item.DoseUnit == DoseUnit.Capsule)
+                                        && dailyDose > 0m
+                                        && item.DurationDays.HasValue
+                                        && item.DurationDays.Value > 0;
+                    if (hasSolidSchedule || item.Quantity <= 0)
+                    {
+                        item.Quantity = PrescriptionItem.CalculateQuantity(
+                            item.DoseMorning, item.DoseAfternoon, item.DoseEvening, item.DurationDays, item.DoseUnit);
+                    }
+                }
+
                 if (PrescriptionItems.Any(i => i.Quantity <= 0 || i.Quantity > 10000))
                 {
                     ModelState.AddModelError("", "Each medicine quantity must be between 1 and 10,000.");
@@ -422,7 +440,7 @@ namespace HospitalManagementSystem.Controllers
                 }
             }
 
-            var medicines = _context.Medicines.Select(m => new { m.Id, DisplayName = m.Name + " (৳" + m.UnitPrice.ToString("0.00") + ")", m.UnitPrice, m.StockQuantity, m.GenericName }).ToList();
+            var medicines = _context.Medicines.AsNoTracking().Select(m => new { m.Id, DisplayName = m.Name + " (৳" + m.UnitPrice.ToString("0.00") + ")", m.UnitPrice, m.GenericName }).ToList();
             ViewBag.MedicinesList = medicines;
 
             return View(prescription);
@@ -635,7 +653,7 @@ namespace HospitalManagementSystem.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Doctor,Admin")]
-        public async Task<IActionResult> Cancel(int id, string? reason)
+        public async Task<IActionResult> Cancel(int id, string? reason, string? returnUrl = null)
         {
             var result = await _pharmacyService.CancelAsync(id, User, reason);
             if (result.IsNotFound) return NotFound();
@@ -650,6 +668,10 @@ namespace HospitalManagementSystem.Controllers
                 TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to cancel prescription.";
             }
 
+            if (!string.IsNullOrWhiteSpace(returnUrl) && Url != null && Url.IsLocalUrl(returnUrl))
+            {
+                return LocalRedirect(returnUrl);
+            }
             return RedirectToAction(nameof(Details), new { id });
         }
 
@@ -657,21 +679,60 @@ namespace HospitalManagementSystem.Controllers
         [HttpPost]
         [ValidateAntiForgeryToken]
         [Authorize(Roles = "Doctor,Admin")]
-        public async Task<IActionResult> Discontinue(int id, string? reason)
+        public async Task<IActionResult> Discontinue(int id, string? reason, string? returnUrl = null)
         {
-            var result = await _pharmacyService.DiscontinueAsync(id, User, reason);
+            // Active regimens shown in the Clinical Cockpit can include PendingPharmacy drafts as well
+            // as Dispensed prescriptions. Cancel pending drafts cleanly, or discontinue dispensed therapy.
+            var currentStatus = await _context.Prescriptions
+                .AsNoTracking()
+                .Where(p => p.Id == id)
+                .Select(p => (PrescriptionStatus?)p.Status)
+                .FirstOrDefaultAsync();
+
+            if (!currentStatus.HasValue) return NotFound();
+
+            var result = currentStatus.Value == PrescriptionStatus.PendingPharmacy
+                ? await _pharmacyService.CancelAsync(id, User, reason)
+                : await _pharmacyService.DiscontinueAsync(id, User, reason);
+
             if (result.IsNotFound) return NotFound();
             if (result.IsForbidden) return Forbid();
 
+            var isAjax = string.Equals(Request?.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.OrdinalIgnoreCase);
+
             if (result.Succeeded)
             {
-                TempData["SuccessMessage"] = "Medication therapy discontinued. It will no longer trigger duplicate active therapy warnings.";
+                var successMsg = currentStatus.Value == PrescriptionStatus.PendingPharmacy
+                    ? "Pending prescription cancelled and removed from active regimens."
+                    : "Medication therapy discontinued. It will no longer trigger duplicate active therapy warnings.";
+
+                if (isAjax)
+                {
+                    return Json(new
+                    {
+                        ok = true,
+                        prescriptionId = id,
+                        message = successMsg,
+                        status = result.Value?.Status.ToString()
+                    });
+                }
+
+                TempData["SuccessMessage"] = successMsg;
             }
             else
             {
-                TempData["ErrorMessage"] = result.ErrorMessage ?? "Unable to discontinue prescription.";
+                var errorMsg = result.ErrorMessage ?? "Unable to discontinue prescription.";
+                if (isAjax)
+                {
+                    return BadRequest(new { ok = false, error = errorMsg });
+                }
+                TempData["ErrorMessage"] = errorMsg;
             }
 
+            if (!string.IsNullOrWhiteSpace(returnUrl) && Url != null && Url.IsLocalUrl(returnUrl))
+            {
+                return LocalRedirect(returnUrl);
+            }
             return RedirectToAction(nameof(Details), new { id });
         }
     }

@@ -105,9 +105,7 @@
 
                 <div class="medicines-container position-relative" id="medicinesContainer">
                     <div class="row text-muted small fw-bold text-uppercase px-3 pb-2 border-bottom mb-3 gx-2" id="tableHeader">
-                        <div class="col-md-6">Search Medicine</div>
-                        <div class="col-md-2 text-center">Available Stock</div>
-                        <div class="col-md-3 text-center">Prescribed Qty</div>
+                        <div class="col-md-11">Medicine, Dosing Schedule &amp; Auto-Calculated Quantity</div>
                         <div class="col-md-1"></div>
                     </div>
                     
@@ -137,16 +135,13 @@
 <script type="text/template" id="rowTemplate">
     <div class="medicine-row bg-white border rounded-3 p-3 shadow-sm mb-3 transition-all hover-border-primary">
         <div class="row g-2 align-items-center mb-2">
-            <div class="col-md-5 position-relative">
+            <div class="col-md-11 position-relative">
                 <input type="hidden" name="PrescriptionItems[{index}].MedicineId" class="medicine-id-hidden" required />
                 <div class="input-group">
                     <span class="input-group-text bg-light border-secondary-subtle"><i class="bi bi-search text-muted"></i></span>
                     <input type="text" class="form-control border-secondary-subtle medicine-search-input fw-bold" placeholder="Brand or Generic name..." autocomplete="off" />
                 </div>
                 <div class="list-group position-absolute w-100 shadow mt-1 medicine-search-results" style="z-index: 1050; display: none; max-height: 250px; overflow-y: auto;"></div>
-            </div>
-            <div class="col-md-6">
-                <span class="stock-info badge bg-light text-secondary border border-secondary-subtle fw-medium" style="display:none; font-size: 0.8rem;"></span>
             </div>
             <div class="col-md-1 text-end">
                 <button type="button" class="btn btn-outline-danger btn-sm remove-row rounded-circle shadow-sm" title="Remove Medicine">
@@ -155,18 +150,15 @@
             </div>
         </div>
         <div class="row g-2 align-items-center mb-2">
-            <div class="col-md-2">
-                <input type="number" name="PrescriptionItems[{index}].Quantity" class="form-control qty-input border-secondary-subtle text-center px-1" placeholder="Qty" min="1" required />
-            </div>
             <div class="col-md-5">
                 <div class="input-group" title="Dose: Morning + Afternoon + Evening">
                     <span class="input-group-text bg-light border-secondary-subtle text-secondary" style="font-size: 0.8rem;">Dose</span>
-                    <input type="number" name="PrescriptionItems[{index}].DoseMorning" class="form-control border-secondary-subtle text-center px-1" step="0.5" min="0" value="0" required />
+                    <input type="number" name="PrescriptionItems[{index}].DoseMorning" class="form-control border-secondary-subtle text-center px-1 dose-morning" step="0.5" min="0" value="1" required />
                     <span class="input-group-text bg-light border-secondary-subtle px-1">+</span>
-                    <input type="number" name="PrescriptionItems[{index}].DoseAfternoon" class="form-control border-secondary-subtle text-center px-1" step="0.5" min="0" value="0" required />
+                    <input type="number" name="PrescriptionItems[{index}].DoseAfternoon" class="form-control border-secondary-subtle text-center px-1 dose-afternoon" step="0.5" min="0" value="0" required />
                     <span class="input-group-text bg-light border-secondary-subtle px-1">+</span>
-                    <input type="number" name="PrescriptionItems[{index}].DoseEvening" class="form-control border-secondary-subtle text-center px-1" step="0.5" min="0" value="0" required />
-                    <select name="PrescriptionItems[{index}].DoseUnit" class="form-select border-secondary-subtle" style="max-width: 100px;">
+                    <input type="number" name="PrescriptionItems[{index}].DoseEvening" class="form-control border-secondary-subtle text-center px-1 dose-evening" step="0.5" min="0" value="1" required />
+                    <select name="PrescriptionItems[{index}].DoseUnit" class="form-select border-secondary-subtle dose-unit" style="max-width: 100px;">
                         <option value="Tablet" selected>Tablet</option>
                         <option value="Capsule">Capsule</option>
                         <option value="Ml">ml</option>
@@ -180,7 +172,7 @@
             <div class="col-md-2">
                 <div class="input-group">
                     <span class="input-group-text bg-light border-secondary-subtle text-secondary" style="font-size: 0.8rem;"><i class="bi bi-clock"></i></span>
-                    <input type="number" name="PrescriptionItems[{index}].DurationDays" class="form-control border-secondary-subtle text-center px-1" placeholder="Days" min="1" required />
+                    <input type="number" name="PrescriptionItems[{index}].DurationDays" class="form-control border-secondary-subtle text-center px-1 duration-days" placeholder="Days" min="1" value="5" required />
                 </div>
             </div>
             <div class="col-md-3">
@@ -192,6 +184,10 @@
                     <option value="Inhaled">Inhaled</option>
                     <option value="Other">Other</option>
                 </select>
+            </div>
+            <div class="col-md-2 text-center">
+                <input type="hidden" name="PrescriptionItems[{index}].Quantity" class="qty-input" value="10" />
+                <span class="auto-qty-badge badge bg-primary bg-opacity-10 text-primary border border-primary-subtle w-100 py-2 font-mono-data">10 Tab</span>
             </div>
         </div>
         <div class="row g-2 align-items-center">
@@ -304,15 +300,45 @@
                 });
             }
 
+            function recalcCreateRowQuantity($row) {
+                var m = Math.max(0, parseFloat($row.find('.dose-morning').val()) || 0);
+                var a = Math.max(0, parseFloat($row.find('.dose-afternoon').val()) || 0);
+                var e = Math.max(0, parseFloat($row.find('.dose-evening').val()) || 0);
+                var days = Math.max(1, parseInt($row.find('.duration-days').val(), 10) || 1);
+                var unit = $row.find('.dose-unit').val() || 'Tablet';
+
+                var isSolid = (unit === 'Tablet' || unit === 'Capsule');
+                var qty = 1;
+                var label = '1 Pack';
+
+                if (isSolid) {
+                    var daily = m + a + e;
+                    qty = daily > 0 ? Math.max(1, Math.ceil(daily * days)) : days;
+                    qty = Math.min(10000, qty);
+                    label = qty + (unit === 'Capsule' ? ' Cap' : ' Tab');
+                }
+
+                $row.find('.qty-input').val(qty);
+                $row.find('.auto-qty-badge').text(label);
+            }
+
             $('#addMedicineBtn').click(function() {
                 var template = $('#rowTemplate').html();
                 template = template.replace(/{index}/g, rowCount);
                 var $newRow = $(template);
+                recalcCreateRowQuantity($newRow);
                 $newRow.hide();
-                $('#medicinesBody').append($newRow);
-                $newRow.slideDown(200);
+                $('#medicinesBody').prepend($newRow);
                 rowCount++;
+                reindexRows();
                 checkEmptyState();
+                $newRow.slideDown(200, function() {
+                    $newRow.find('.medicine-search-input').focus();
+                });
+            });
+
+            $(document).on('input change', '.dose-morning, .dose-afternoon, .dose-evening, .dose-unit, .duration-days', function() {
+                recalcCreateRowQuantity($(this).closest('.medicine-row'));
             });
 
             $(document).on('click', '.remove-row', function() {
@@ -324,18 +350,18 @@
                 });
             });
 
-            // -- Medicine Autocomplete Logic --
+            // -- Medicine Autocomplete Logic (stock is pharmacy-only, not exposed to doctors) --
             var allMedicines = [
                 @foreach(var m in ViewBag.MedicinesList)
                 {
-                    <text>{ id: '@m.Id', text: '@Html.Raw(m.DisplayName.Replace("'", "\\'"))', generic: '@Html.Raw(m.GenericName.Replace("'", "\\'"))', stock: @m.StockQuantity },</text>
+                    <text>{ id: '@m.Id', text: '@Html.Raw(m.DisplayName.Replace("'", "\\'"))', generic: '@Html.Raw(m.GenericName.Replace("'", "\\'"))' },</text>
                 }
             ];
 
             $(document).on('input', '.medicine-search-input', function() {
                 var query = $(this).val().toLowerCase().trim();
-                var $resultsContainer = $(this).closest('.col-md-5').find('.medicine-search-results');
-                var $hiddenId = $(this).closest('.col-md-5').find('.medicine-id-hidden');
+                var $resultsContainer = $(this).closest('.col-md-11').find('.medicine-search-results');
+                var $hiddenId = $(this).closest('.col-md-11').find('.medicine-id-hidden');
                 var $row = $(this).closest('.medicine-row');
                 
                 // Reset keyboard navigation focus
@@ -344,7 +370,6 @@
                 if (!query) {
                     $hiddenId.val('');
                     $resultsContainer.hide();
-                    $row.find('.stock-info').hide();
                     $row.find('.qty-input').removeAttr('max');
                     return;
                 }
@@ -357,13 +382,10 @@
                 // Unique generic names from exact matches
                 var matchedGenerics = [...new Set(matches.map(m => m.generic))];
 
-                // Alternatives (same generic, but didn't strictly match the query text itself, or just other brands of the same generic)
+                // Alternatives (same generic, other brands)
                 var alternatives = allMedicines.filter(function(m) {
                     return matchedGenerics.includes(m.generic) && !matches.some(matched => matched.id === m.id);
                 });
-
-                // Sort alternatives by stock descending
-                alternatives.sort(function(a, b) { return b.stock - a.stock; });
 
                 $resultsContainer.empty();
                 if (matches.length === 0) {
@@ -384,35 +406,26 @@
             });
 
             function appendMedicineItem(m, container, row, isAlternative) {
-                var badgeClass = m.stock > 0 ? (isAlternative ? 'bg-success-subtle text-success border-success-subtle' : 'bg-light text-secondary border-secondary-subtle') : 'bg-danger-subtle text-danger border-danger-subtle';
                 var textStyle = isAlternative ? 'text-primary fw-medium' : '';
                 var altText = isAlternative ? ' <small class="text-muted ms-2">('+m.generic+')</small>' : ' <small class="text-muted ms-1" style="font-size:0.75rem;">['+m.generic+']</small>';
                 
                 var $item = $('<a href="#" class="list-group-item list-group-item-action py-2 d-flex justify-content-between align-items-center"></a>')
-                    .html('<span class="' + textStyle + '">' + m.text + altText + '</span> <span class="badge ' + badgeClass + ' border">Stock: ' + m.stock + '</span>')
+                    .html('<span class="' + textStyle + '">' + m.text + altText + '</span>')
                     .click(function(e) {
                         e.preventDefault();
                         var $input = row.find('.medicine-search-input');
                         var $hidden = row.find('.medicine-id-hidden');
-                        var $stockInfo = row.find('.stock-info');
-                        var $qtyInput = row.find('.qty-input');
                         
                         $input.val(m.text);
                         $hidden.val(m.id);
                         container.hide();
-                        
-                        $stockInfo.html('<i class="bi bi-box-seam me-1"></i>Stock: ' + m.stock).fadeIn(200);
-                        // Deliberately no max="m.stock" here - a doctor prescribing more
-                        // than what's in stock is exactly the case the safety check on
-                        // submit needs to see and warn about, not something the input
-                        // should silently block from ever being entered.
                     });
                 container.append($item);
             }
 
             $(document).on('blur', '.medicine-search-input', function() {
-                var $hidden = $(this).closest('.col-md-5').find('.medicine-id-hidden');
-                // If they blured and there's no valid hidden ID, clear input
+                var $hidden = $(this).closest('.col-md-11').find('.medicine-id-hidden');
+                // If they blurred and there's no valid hidden ID, clear input
                 if (!$hidden.val()) {
                     $(this).val('');
                 }
@@ -420,7 +433,7 @@
 
             // Keyboard navigation for medicines
             $(document).on('keydown', '.medicine-search-input', function(e) {
-                var $resultsContainer = $(this).closest('.col-md-5').find('.medicine-search-results');
+                var $resultsContainer = $(this).closest('.col-md-11').find('.medicine-search-results');
                 var $list = $resultsContainer.find('a.list-group-item');
                 
                 if ($list.length === 0 || !$resultsContainer.is(':visible')) return;

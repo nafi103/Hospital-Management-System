@@ -333,8 +333,9 @@ namespace HospitalManagementSystem.Controllers
                 .OrderByDescending(s => s.CreatedAt)
                 .FirstOrDefaultAsync();
 
-            // Load formulary medicines
+            // Load formulary medicines (stock quantities are pharmacist-only and omitted from doctor view)
             var medicines = await _context.Medicines
+                .AsNoTracking()
                 .Select(m => new CockpitMedicineDto
                 {
                     Id = m.Id,
@@ -342,7 +343,6 @@ namespace HospitalManagementSystem.Controllers
                     GenericName = m.GenericName ?? "",
                     DisplayName = m.Name + " (" + (m.GenericName ?? "") + ") - ৳" + m.UnitPrice.ToString("0.00"),
                     UnitPrice = m.UnitPrice,
-                    StockQuantity = m.StockQuantity,
                     Strength = m.Strength ?? ""
                 })
                 .ToListAsync();

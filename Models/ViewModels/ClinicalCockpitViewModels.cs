@@ -35,7 +35,6 @@ namespace HospitalManagementSystem.Models.ViewModels
         public string GenericName { get; set; } = string.Empty;
         public string DisplayName { get; set; } = string.Empty;
         public decimal UnitPrice { get; set; }
-        public int StockQuantity { get; set; }
         public string Strength { get; set; } = string.Empty;
     }
 
