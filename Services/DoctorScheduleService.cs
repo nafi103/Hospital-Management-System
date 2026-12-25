@@ -60,6 +60,7 @@ namespace HospitalManagementSystem.Services
                 .AsNoTracking()
                 .Where(o => o.SurgeonId == doctorId
                          && o.Status != OperationStatus.Completed
+                         && o.Status != OperationStatus.Cancelled
                          && o.OperationDatetime < dayEndUtc
                          && (o.EndTime != null ? o.EndTime > dayStartUtc : o.OperationDatetime > opLowerBoundUtc))
                 .Select(o => new { o.OperationDatetime, o.EndTime })
@@ -103,6 +104,7 @@ namespace HospitalManagementSystem.Services
                 .AsNoTracking()
                 .Where(o => o.SurgeonId == doctorId
                          && o.Status != OperationStatus.Completed
+                         && o.Status != OperationStatus.Cancelled
                          && o.OperationDatetime < endUtc
                          && (o.EndTime != null ? o.EndTime > startUtc : o.OperationDatetime > opLowerBoundUtc))
                 .AnyAsync(ct);
@@ -152,6 +154,7 @@ namespace HospitalManagementSystem.Services
                 .AsNoTracking()
                 .Where(o => o.SurgeonId == doctorId
                          && o.Status != OperationStatus.Completed
+                         && o.Status != OperationStatus.Cancelled
                          && o.OperationDatetime < windowEndUtc
                          && (o.EndTime != null ? o.EndTime > windowStartUtc : o.OperationDatetime > opLowerBoundUtc))
                 .Select(o => new { o.OperationDatetime, o.EndTime })
@@ -219,6 +222,7 @@ namespace HospitalManagementSystem.Services
                 .AsNoTracking()
                 .Where(o => doctorIds.Contains(o.SurgeonId)
                          && o.Status != OperationStatus.Completed
+                         && o.Status != OperationStatus.Cancelled
                          && o.OperationDatetime < windowEndUtc
                          && (o.EndTime != null ? o.EndTime > windowStartUtc : o.OperationDatetime > opLowerBoundUtc))
                 .Select(o => new { o.SurgeonId, o.OperationDatetime, o.EndTime })

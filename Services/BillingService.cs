@@ -236,6 +236,7 @@ namespace HospitalManagementSystem.Services
                 .Include(o => o.Surgeon)
                 .Include(o => o.OperatingTheatre)
                 .Where(o => o.PatientId == admission.PatientId
+                    && o.Status != OperationStatus.Cancelled
                     && (o.AdmissionId == admission.Id || o.OperationDatetime >= admission.AdmissionDate)
                     && !billedOperationIds.Contains(o.Id))
                 .OrderBy(o => o.OperationDatetime)
@@ -366,6 +367,10 @@ namespace HospitalManagementSystem.Services
                         if (op == null)
                         {
                             return BillingResult<Bill>.Fail($"Operation #{opId} was not found for this patient.");
+                        }
+                        if (op.Status == OperationStatus.Cancelled)
+                        {
+                            return BillingResult<Bill>.Fail($"Operation #{opId} was cancelled and cannot be billed.");
                         }
                         if (await _context.BillItems.AnyAsync(bi => bi.OperationId == opId, ct))
                         {

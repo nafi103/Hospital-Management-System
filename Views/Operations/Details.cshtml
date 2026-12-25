@@ -127,6 +127,13 @@
                                 <i class="bi bi-play-circle me-1"></i> Start Surgery (Move to InSurgery)
                             </button>
                         </form>
+                        <form asp-action="UpdateStatus" asp-route-id="@Model.Id" method="post" onsubmit="return confirm('Cancel this scheduled operation and release its OT slot and earmarked recovery bed?');">
+                            @Html.AntiForgeryToken()
+                            <input type="hidden" name="status" value="@HospitalManagementSystem.Models.OperationStatus.Cancelled" />
+                            <button type="submit" class="btn btn-outline-secondary w-100 py-2">
+                                <i class="bi bi-x-circle me-1"></i> Cancel Surgery
+                            </button>
+                        </form>
                     }
                     @if (Model.Status == HospitalManagementSystem.Models.OperationStatus.InSurgery)
                     {
@@ -144,7 +151,7 @@
                             @Html.AntiForgeryToken()
                             <input type="hidden" name="status" value="@HospitalManagementSystem.Models.OperationStatus.Completed" />
                             <button type="submit" class="btn btn-success w-100 py-2">
-                                <i class="bi bi-check2-circle me-1"></i> Complete Surgery & Discharge from OT
+                                <i class="bi bi-check2-circle me-1"></i> Complete Surgery &amp; Discharge from OT
                             </button>
                         </form>
                     }
@@ -152,6 +159,12 @@
                     {
                         <div class="alert alert-success mb-0 small">
                             <i class="bi bi-check-all me-1"></i> Surgical procedure completed successfully.
+                        </div>
+                    }
+                    @if (Model.Status == HospitalManagementSystem.Models.OperationStatus.Cancelled)
+                    {
+                        <div class="alert alert-secondary mb-0 small">
+                            <i class="bi bi-slash-circle me-1"></i> This surgical procedure was cancelled. Its OT slot and earmarked recovery bed have been released.
                         </div>
                     }
                 </div>

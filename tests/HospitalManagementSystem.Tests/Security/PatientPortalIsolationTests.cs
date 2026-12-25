@@ -8,6 +8,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Models.ViewModels;
 using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
@@ -426,6 +427,107 @@ namespace HospitalManagementSystem.Tests.Security
             Assert.NotNull(restoredUser);
             Assert.False(restoredUser!.IsArchived);
             Assert.NotEqual("archived-stamp-00000000000000000", restoredUser.SecurityStamp);
+        }
+
+        [Fact]
+        public async Task Portal_DischargeSummary_OwnAdmissionAllowed_CrossPatientForbidden()
+        {
+            var (context, patientA, patientB) = await SetupTwoPatientsAsync();
+            patientB.GuardianPatientId = null;
+            var now = DateTime.UtcNow;
+
+            var admA = new Admission
+            {
+                PatientId = patientA.Id,
+                AdmittingDoctorId = 10,
+                AdmissionDate = now.AddDays(-2),
+                DischargeDate = now,
+                CreatedAt = now.AddDays(-2),
+                UpdatedAt = now
+            };
+            var admB = new Admission
+            {
+                PatientId = patientB.Id,
+                AdmittingDoctorId = 10,
+                AdmissionDate = now.AddDays(-2),
+                DischargeDate = now,
+                CreatedAt = now.AddDays(-2),
+                UpdatedAt = now
+            };
+            context.Admissions.AddRange(admA, admB);
+            await context.SaveChangesAsync();
+
+            var controller = new PortalController(context, new DoctorScheduleService(context));
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreatePatient(patientUserId: 1000, uhid: patientA.Uhid));
+
+            // Own admission summary allowed
+            var ownResult = await controller.DischargeSummary(admA.Id);
+            var ownView = Assert.IsType<ViewResult>(ownResult);
+            var vm = Assert.IsType<DischargeSummaryViewModel>(ownView.Model);
+            Assert.Equal(admA.Id, vm.Admission.Id);
+            Assert.True(vm.LengthOfStayDays >= 1);
+
+            // Cross-patient admission strictly forbidden
+            var crossResult = await controller.DischargeSummary(admB.Id);
+            Assert.IsType<ForbidResult>(crossResult);
+        }
+
+        [Fact]
+        public async Task Admissions_DischargeSummary_ExcludesCancelledOperationsAndIncludesDispensedRx()
+        {
+            var (context, patientA, _) = await SetupTwoPatientsAsync();
+            var now = DateTime.UtcNow;
+
+            var adm = new Admission
+            {
+                PatientId = patientA.Id,
+                AdmittingDoctorId = 10,
+                AdmissionDate = now.AddDays(-1),
+                DischargeDate = now,
+                CreatedAt = now.AddDays(-1),
+                UpdatedAt = now
+            };
+            context.Admissions.Add(adm);
+            await context.SaveChangesAsync();
+
+            context.Operations.AddRange(
+                new Operation
+                {
+                    PatientId = patientA.Id, SurgeonId = 10, AdmissionId = adm.Id, OtRoom = "OT-1",
+                    OperationDatetime = now.AddHours(-12), EndTime = now.AddHours(-10),
+                    Status = OperationStatus.Completed, PreparationChecklist = "Done", CreatedAt = now, UpdatedAt = now
+                },
+                new Operation
+                {
+                    PatientId = patientA.Id, SurgeonId = 10, AdmissionId = adm.Id, OtRoom = "OT-2",
+                    OperationDatetime = now.AddHours(-6), EndTime = now.AddHours(-4),
+                    Status = OperationStatus.Cancelled, PreparationChecklist = "Cancelled", CreatedAt = now, UpdatedAt = now
+                });
+            context.Prescriptions.Add(new Prescription
+            {
+                PatientId = patientA.Id, DoctorId = 10, Status = PrescriptionStatus.Dispensed,
+                CreatedAt = now.AddHours(-5), UpdatedAt = now.AddHours(-4),
+                PrescriptionItems = new List<PrescriptionItem>
+                {
+                    new() { MedicineId = 1, Quantity = 10, DispensedQuantity = 6, UnitPrice = 2m }
+                }
+            });
+            await context.SaveChangesAsync();
+
+            var ledger = new LedgerIntegrityService(context, NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, NullLogger<BillingService>.Instance);
+            var admService = new AdmissionService(context, billing, NullLogger<AdmissionService>.Instance);
+            var controller = new AdmissionsController(context, admService);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateDoctor(doctorId: 10));
+
+            var result = await controller.DischargeSummary(adm.Id);
+            var view = Assert.IsType<ViewResult>(result);
+            var vm = Assert.IsType<DischargeSummaryViewModel>(view.Model);
+
+            Assert.Single(vm.Operations);
+            Assert.Equal(OperationStatus.Completed, vm.Operations[0].Status);
+            Assert.Single(vm.Prescriptions);
+            Assert.Equal(6, vm.Prescriptions[0].PrescriptionItems[0].EffectiveDispensedQuantity);
         }
     }
 }

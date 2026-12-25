@@ -374,5 +374,86 @@ namespace HospitalManagementSystem.Tests
             Assert.Equal(25000m, op.ProcedureFee);
             Assert.Equal(opTime.AddHours(2), op.EndTime);
         }
+
+        [Fact]
+        public async Task CancelOperation_FromScheduled_ReleasesSlotsAndBedAndExcludesFromBilling()
+        {
+            var (context, controller, scheduleService) = await CreateTestSetupAsync();
+            var patient = await context.Patients.FirstAsync();
+            var doctor = await context.Users.FirstAsync(u => u.RoleId == 2);
+            var recoveryBed = await context.Beds.FirstAsync(b => b.Category == BedCategory.Cabin);
+
+            var opTime = DateTime.UtcNow.Date.AddDays(9).AddHours(10);
+            var createResult = await controller.Create(new OperationCreateViewModel
+            {
+                PatientId = patient.Id,
+                SurgeonId = doctor.Id,
+                OtRoom = "OT-1 (General Surgery)",
+                OperationDatetime = opTime,
+                RecoveryBedId = recoveryBed.Id,
+                ProcedureFee = 20000m,
+                PreparationChecklist = "Pre-op done"
+            });
+            Assert.IsType<RedirectToActionResult>(createResult);
+
+            var op = await context.Operations.FirstAsync(o => o.PatientId == patient.Id);
+            Assert.True(await scheduleService.CheckDoctorCollisionAsync(doctor.Id, op.OperationDatetime, op.OperationDatetime.AddMinutes(15)));
+
+            // Cancel while Scheduled
+            var cancelResult = await controller.UpdateStatus(op.Id, OperationStatus.Cancelled);
+            Assert.IsType<RedirectToActionResult>(cancelResult);
+
+            var cancelledOp = await context.Operations.AsNoTracking().FirstAsync(o => o.Id == op.Id);
+            Assert.Equal(OperationStatus.Cancelled, cancelledOp.Status);
+            Assert.Null(cancelledOp.ReservedRecoveryBedId);
+
+            // Surgeon slot is free again and earmarked recovery bed is released
+            Assert.False(await scheduleService.CheckDoctorCollisionAsync(doctor.Id, op.OperationDatetime, op.OperationDatetime.AddMinutes(15)));
+            Assert.False(await context.BedTransfers.AnyAsync(bt => bt.BedId == recoveryBed.Id && bt.EndDate == null));
+
+            // Cancelled operation cannot be billed
+            var ledger = new LedgerIntegrityService(context, Microsoft.Extensions.Logging.Abstractions.NullLogger<LedgerIntegrityService>.Instance);
+            var billing = new BillingService(context, ledger, Microsoft.Extensions.Logging.Abstractions.NullLogger<BillingService>.Instance);
+            var draft = await billing.BuildAdmissionDraftBillAsync(op.AdmissionId!.Value);
+            Assert.DoesNotContain(draft!.BillItems, bi => bi.OperationId == op.Id);
+
+            var directBill = await billing.CreateBillAsync(
+                patient.Id, op.AdmissionId, 0m,
+                new System.Collections.Generic.List<BillItemInput>
+                {
+                    new(DepartmentType.Operation, "Cancelled Op", 20000m, OperationId: op.Id)
+                },
+                createdByUserId: 30, isAdmin: false);
+            Assert.False(directBill.Succeeded);
+            Assert.Contains("cancelled", directBill.ErrorMessage, StringComparison.OrdinalIgnoreCase);
+        }
+
+        [Fact]
+        public async Task CancelOperation_AlreadyInSurgery_IsRejected()
+        {
+            var (context, controller, _) = await CreateTestSetupAsync();
+            var patient = await context.Patients.FirstAsync();
+            var doctor = await context.Users.FirstAsync(u => u.RoleId == 2);
+
+            var op = new Operation
+            {
+                PatientId = patient.Id,
+                SurgeonId = doctor.Id,
+                OtRoom = "OT-1 (General Surgery)",
+                OperationDatetime = DateTime.UtcNow,
+                EndTime = DateTime.UtcNow.AddHours(2),
+                Status = OperationStatus.InSurgery,
+                PreparationChecklist = "In progress",
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Operations.Add(op);
+            await context.SaveChangesAsync();
+
+            var result = await controller.UpdateStatus(op.Id, OperationStatus.Cancelled);
+            Assert.IsType<RedirectToActionResult>(result);
+            Assert.Contains("Invalid status transition", controller.TempData["ErrorMessage"]?.ToString());
+            Assert.Equal(OperationStatus.InSurgery, (await context.Operations.AsNoTracking().FirstAsync(o => o.Id == op.Id)).Status);
+        }
     }
 }

@@ -77,6 +77,7 @@ namespace HospitalManagementSystem.Services
                 var otCollision = await _context.Operations
                     .AnyAsync(o => ((theatre != null && o.OperatingTheatreId == theatre.Id) || o.OtRoom == otRoomLabel)
                                 && o.Status != OperationStatus.Completed
+                                && o.Status != OperationStatus.Cancelled
                                 && o.OperationDatetime < opEnd
                                 && (o.EndTime ?? o.OperationDatetime.AddHours(2)) > opStart, ct);
 
@@ -216,6 +217,7 @@ namespace HospitalManagementSystem.Services
             var isValidTransition = (operation.Status, newStatus) switch
             {
                 (OperationStatus.Scheduled, OperationStatus.InSurgery) => true,
+                (OperationStatus.Scheduled, OperationStatus.Cancelled) => true,
                 (OperationStatus.InSurgery, OperationStatus.Recovery) => true,
                 (OperationStatus.InSurgery, OperationStatus.Completed) => true,
                 (OperationStatus.Recovery, OperationStatus.Completed) => true,
@@ -225,11 +227,34 @@ namespace HospitalManagementSystem.Services
             if (!isValidTransition)
             {
                 return OperationScheduleResult<Operation>.Fail(
-                    $"Invalid status transition from '{operation.Status}' to '{newStatus}'. Operations must progress forward through the surgical workflow.");
+                    $"Invalid status transition from '{operation.Status}' to '{newStatus}'. Operations must progress forward through the surgical workflow (or be cancelled while still Scheduled).");
+            }
+
+            var nowUtc = DateTime.UtcNow;
+            if (newStatus == OperationStatus.Cancelled)
+            {
+                // Release recovery bed reservation if it was earmarked specifically for this scheduled surgery
+                if (operation.AdmissionId.HasValue && operation.ReservedRecoveryBedId.HasValue)
+                {
+                    var reservedBedId = operation.ReservedRecoveryBedId.Value;
+                    var earmarkedTransfer = await _context.BedTransfers
+                        .FirstOrDefaultAsync(bt => bt.AdmissionId == operation.AdmissionId.Value
+                            && bt.BedId == reservedBedId
+                            && bt.EndDate == null
+                            && bt.StartDate == operation.OperationDatetime, ct);
+
+                    if (earmarkedTransfer != null)
+                    {
+                        earmarkedTransfer.EndDate = nowUtc >= earmarkedTransfer.StartDate
+                            ? nowUtc
+                            : earmarkedTransfer.StartDate;
+                    }
+                }
+                operation.ReservedRecoveryBedId = null;
             }
 
             operation.Status = newStatus;
-            operation.UpdatedAt = DateTime.UtcNow;
+            operation.UpdatedAt = nowUtc;
             await _context.SaveChangesAsync(ct);
 
             _logger.LogInformation("Operation #{OpId} transitioned to {Status}.", operationId, newStatus);

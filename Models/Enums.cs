@@ -14,7 +14,8 @@ namespace HospitalManagementSystem.Models
         Scheduled,
         InSurgery,
         Recovery,
-        Completed
+        Completed,
+        Cancelled
     }
 
     public enum AppointmentStatus

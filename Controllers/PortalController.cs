@@ -165,12 +165,39 @@ namespace HospitalManagementSystem.Controllers
             if (patient == null) return Forbid();
 
             var records = await _context.MedicalRecords
+                .AsNoTracking()
                 .Include(r => r.Doctor)
                 .Where(r => r.PatientId == patient.Id)
                 .OrderByDescending(r => r.RecordedAt)
                 .ToListAsync();
 
+            ViewBag.Admissions = await _context.Admissions
+                .AsNoTracking()
+                .Include(a => a.AdmittingDoctor)
+                .Where(a => a.PatientId == patient.Id)
+                .OrderByDescending(a => a.AdmissionDate)
+                .ToListAsync();
+
             return View(records);
+        }
+
+        // GET: Portal/DischargeSummary/5
+        public async Task<IActionResult> DischargeSummary(int id)
+        {
+            var (activePatient, primaryPatient, dependents, isForbidden) = await ResolvePatientContextAsync(null);
+            if (isForbidden || activePatient == null || primaryPatient == null) return Forbid();
+
+            var vm = await AdmissionsController.BuildDischargeSummaryModelAsync(_context, id);
+            if (vm == null) return NotFound();
+
+            var isOwnerOrGuardian = vm.Admission.PatientId == primaryPatient.Id
+                || dependents.Any(d => d.Id == vm.Admission.PatientId);
+            if (!isOwnerOrGuardian)
+            {
+                return Forbid();
+            }
+
+            return View("~/Views/Admissions/DischargeSummary.cshtml", vm);
         }
 
         public async Task<IActionResult> Prescriptions(int? patientId = null)
