@@ -379,6 +379,54 @@ namespace HospitalManagementSystem.Controllers
             return RedirectToAction(nameof(Index));
         }
 
+        // GET: Staff/Archived
+        public async Task<IActionResult> Archived()
+        {
+            var archivedStaff = await _context.Users
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Include(u => u.Role)
+                .Include(u => u.AssignedDoctor)
+                .Where(u => u.IsArchived && u.Role.RoleName != "Patient")
+                .OrderByDescending(u => u.ArchivedAt ?? u.UpdatedAt)
+                .ToListAsync();
+
+            return View(archivedStaff);
+        }
+
+        // POST: Staff/Restore/5
+        [HttpPost]
+        [ValidateAntiForgeryToken]
+        public async Task<IActionResult> Restore(int id)
+        {
+            var user = await _context.Users
+                .IgnoreQueryFilters()
+                .Include(u => u.Role)
+                .FirstOrDefaultAsync(u => u.Id == id);
+
+            if (user == null) return NotFound();
+
+            if (!user.IsArchived)
+            {
+                TempData["ErrorMessage"] = "This staff account is already active.";
+                return RedirectToAction(nameof(Archived));
+            }
+
+            user.IsArchived = false;
+            user.ArchivedAt = null;
+            user.SecurityStamp = Guid.NewGuid().ToString("N");
+            user.FailedLoginCount = 0;
+            user.LockoutEndUtc = null;
+            user.UpdatedAt = DateTime.UtcNow;
+
+            await _context.SaveChangesAsync();
+            _cache?.Remove($"user-stamp-{user.Id}");
+            _cache?.Remove(LookupCacheService.DoctorsCacheKey);
+
+            TempData["SuccessMessage"] = $"Staff account {user.FullName} (@{user.Username}) has been restored.";
+            return RedirectToAction(nameof(Archived));
+        }
+
         private bool UserExists(int id)
         {
             return _context.Users.Any(e => e.Id == id);

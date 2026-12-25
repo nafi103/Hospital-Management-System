@@ -4,6 +4,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging.Abstractions;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
@@ -320,6 +321,111 @@ namespace HospitalManagementSystem.Tests.Security
             Assert.True(portalUser.MustChangePassword);
             Assert.NotNull(portalUser.SecurityStamp);
             Assert.Equal(32, portalUser.SecurityStamp.Length);
+        }
+
+        [Fact]
+        public async Task Patients_ResetPortalPassword_RotatesStampClearsLockoutSetsMustChangePasswordAndEvictsCache()
+        {
+            var (context, patientA, _) = await SetupTwoPatientsAsync();
+            var portalUser = new User
+            {
+                Id = 1000,
+                RoleId = 6,
+                Username = patientA.Uhid,
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("OldPassword123!"),
+                FullName = patientA.FullName ?? patientA.Uhid,
+                Category = "Patient",
+                SecurityStamp = "old-stamp-0000000000000000000000",
+                FailedLoginCount = 4,
+                LockoutEndUtc = DateTime.UtcNow.AddMinutes(10),
+                MustChangePassword = false,
+                CreatedAt = DateTime.UtcNow,
+                UpdatedAt = DateTime.UtcNow
+            };
+            context.Users.Add(portalUser);
+            await context.SaveChangesAsync();
+
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            cache.Set($"user-stamp-{portalUser.Id}", portalUser.SecurityStamp);
+
+            var controller = new PatientsController(context, new ClinicalAccessService(context), cache);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateReceptionist());
+
+            var result = await controller.ResetPortalPassword(patientA.Id);
+
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal("Details", redirect.ActionName);
+            var msg = controller.TempData["SuccessMessage"]?.ToString();
+            Assert.NotNull(msg);
+            Assert.Contains("new temporary password:", msg);
+
+            var updated = await context.Users.AsNoTracking().FirstAsync(u => u.Id == portalUser.Id);
+            Assert.True(updated.MustChangePassword);
+            Assert.Equal(0, updated.FailedLoginCount);
+            Assert.Null(updated.LockoutEndUtc);
+            Assert.NotEqual("old-stamp-0000000000000000000000", updated.SecurityStamp);
+            Assert.False(cache.TryGetValue($"user-stamp-{portalUser.Id}", out _));
+        }
+
+        [Fact]
+        public async Task Patients_RestoreArchivedPatient_RestoresPatientAndLinkedPortalUser()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var now = DateTime.UtcNow;
+
+            var archivedUser = new User
+            {
+                Id = 1055,
+                RoleId = 6,
+                Username = "PT-ARCH-955",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("TempPass123!"),
+                FullName = "Archived Patient",
+                Category = "Patient",
+                IsArchived = true,
+                ArchivedAt = now.AddDays(-2),
+                SecurityStamp = "archived-stamp-00000000000000000",
+                CreatedAt = now.AddDays(-5),
+                UpdatedAt = now.AddDays(-2)
+            };
+            var archivedPatient = new Patient
+            {
+                Id = 955,
+                Uhid = "PT-ARCH-955",
+                FullName = "Archived Patient",
+                Gender = "Female",
+                BloodGroup = "A+",
+                UserId = archivedUser.Id,
+                IsArchived = true,
+                ArchivedAt = now.AddDays(-2),
+                CreatedAt = now.AddDays(-5),
+                UpdatedAt = now.AddDays(-2)
+            };
+            context.Users.Add(archivedUser);
+            context.Patients.Add(archivedPatient);
+            await context.SaveChangesAsync();
+
+            var controller = new PatientsController(context, new ClinicalAccessService(context));
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            // Archived view lists it
+            var archivedView = Assert.IsType<ViewResult>(await controller.Archived());
+            var archivedList = Assert.IsAssignableFrom<List<Patient>>(archivedView.Model);
+            Assert.Contains(archivedList, p => p.Id == archivedPatient.Id);
+
+            // Restore reactivates both Patient and linked portal User
+            var restoreResult = await controller.Restore(archivedPatient.Id);
+            var redirect = Assert.IsType<RedirectToActionResult>(restoreResult);
+            Assert.Equal("Archived", redirect.ActionName);
+
+            var restoredPatient = await context.Patients.FirstOrDefaultAsync(p => p.Id == archivedPatient.Id);
+            Assert.NotNull(restoredPatient);
+            Assert.False(restoredPatient!.IsArchived);
+            Assert.Null(restoredPatient.ArchivedAt);
+
+            var restoredUser = await context.Users.FirstOrDefaultAsync(u => u.Id == archivedUser.Id);
+            Assert.NotNull(restoredUser);
+            Assert.False(restoredUser!.IsArchived);
+            Assert.NotEqual("archived-stamp-00000000000000000", restoredUser.SecurityStamp);
         }
     }
 }

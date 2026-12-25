@@ -3,8 +3,10 @@ using System.Linq;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using HospitalManagementSystem.Controllers;
 using HospitalManagementSystem.Models;
+using HospitalManagementSystem.Services;
 using HospitalManagementSystem.Tests.Fixtures;
 using HospitalManagementSystem.Tests.Helpers;
 using Xunit;
@@ -235,6 +237,57 @@ namespace HospitalManagementSystem.Tests.Security
 
             var dbUser = await context.Users.FindAsync(30);
             Assert.Null(dbUser);
+        }
+
+        [Fact]
+        public async Task Staff_RestoreArchivedUser_RestoresAccountRotatesStampAndEvictsCaches()
+        {
+            var context = await TestDbContextFactory.CreateSeededDbContextAsync();
+            var now = DateTime.UtcNow;
+
+            var archivedDoc = new User
+            {
+                Id = 88,
+                RoleId = 2, // Doctor
+                Username = "dr_archived",
+                PasswordHash = BCrypt.Net.BCrypt.HashPassword("LongPass1234!"),
+                FullName = "Dr. Archived",
+                Category = "Cardiology",
+                IsArchived = true,
+                ArchivedAt = now.AddDays(-1),
+                SecurityStamp = "old-archived-doc-stamp-000000000",
+                FailedLoginCount = 3,
+                LockoutEndUtc = now.AddMinutes(5),
+                CreatedAt = now.AddDays(-10),
+                UpdatedAt = now.AddDays(-1)
+            };
+            context.Users.Add(archivedDoc);
+            await context.SaveChangesAsync();
+
+            using var cache = new MemoryCache(new MemoryCacheOptions());
+            cache.Set($"user-stamp-{archivedDoc.Id}", archivedDoc.SecurityStamp);
+            cache.Set(LookupCacheService.DoctorsCacheKey, new List<DoctorLookupItem>());
+
+            var controller = new StaffController(context, cache);
+            ControllerTestHelper.SetupController(controller, TestPrincipalFactory.CreateAdmin());
+
+            var archivedView = Assert.IsType<ViewResult>(await controller.Archived());
+            var archivedList = Assert.IsAssignableFrom<List<User>>(archivedView.Model);
+            Assert.Contains(archivedList, u => u.Id == archivedDoc.Id);
+
+            var result = await controller.Restore(archivedDoc.Id);
+            var redirect = Assert.IsType<RedirectToActionResult>(result);
+            Assert.Equal("Archived", redirect.ActionName);
+
+            var restored = await context.Users.FirstOrDefaultAsync(u => u.Id == archivedDoc.Id);
+            Assert.NotNull(restored);
+            Assert.False(restored!.IsArchived);
+            Assert.Null(restored.ArchivedAt);
+            Assert.Equal(0, restored.FailedLoginCount);
+            Assert.Null(restored.LockoutEndUtc);
+            Assert.NotEqual("old-archived-doc-stamp-000000000", restored.SecurityStamp);
+            Assert.False(cache.TryGetValue($"user-stamp-{archivedDoc.Id}", out _));
+            Assert.False(cache.TryGetValue(LookupCacheService.DoctorsCacheKey, out _));
         }
     }
 }

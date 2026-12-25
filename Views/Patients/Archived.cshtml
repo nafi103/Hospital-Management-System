@@ -1,0 +1,70 @@
+@model IEnumerable<HospitalManagementSystem.Models.Patient>
+@using HospitalManagementSystem.Services
+
+@{
+    ViewData["Title"] = "Archived Patients";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3">
+    <div>
+        <a asp-action="Index" class="text-decoration-none text-muted mb-2 d-inline-block">
+            <i class="bi bi-arrow-left"></i> Back to Active Patients
+        </a>
+        <h2 class="mb-1">Archived Patients</h2>
+        <p class="text-muted mb-0">Soft-archived patient records hidden from active clinical lists. Restoring reactivates the patient and any linked portal account.</p>
+    </div>
+</div>
+
+<partial name="_ActionSuccessBanner" />
+
+@if (TempData["ErrorMessage"] != null)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i> @TempData["ErrorMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<div class="pro-card p-0 overflow-hidden">
+    @if (Model != null && Model.Any())
+    {
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-4">UHID</th>
+                        <th>Patient Name</th>
+                        <th>Contact</th>
+                        <th>Archived On</th>
+                        <th class="text-end pe-4">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model)
+                    {
+                        <tr>
+                            <td class="ps-4 font-mono-data fw-medium">@item.Uhid</td>
+                            <td class="fw-medium">@(string.IsNullOrEmpty(item.FullName) ? $"Baby of {item.EmergencyContactName}" : item.FullName)</td>
+                            <td class="text-muted">@(item.ContactInfo ?? item.EmergencyContactPhone ?? "-")</td>
+                            <td class="text-muted">@((item.ArchivedAt ?? item.UpdatedAt).ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt"))</td>
+                            <td class="text-end pe-4">
+                                <form asp-action="Restore" asp-route-id="@item.Id" method="post" class="d-inline" onsubmit="return confirm('Restore this patient record to active status?');">
+                                    <button type="submit" class="btn btn-sm btn-outline-success">
+                                        <i class="bi bi-arrow-counterclockwise me-1"></i> Restore
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    else
+    {
+        <div class="text-center py-5 text-muted">
+            <i class="bi bi-archive fs-1 d-block mb-2 opacity-50"></i>
+            No archived patient records found.
+        </div>
+    }
+</div>

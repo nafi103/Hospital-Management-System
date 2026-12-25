@@ -1,0 +1,76 @@
+@model IEnumerable<HospitalManagementSystem.Models.User>
+@using HospitalManagementSystem.Services
+
+@{
+    ViewData["Title"] = "Archived Staff";
+}
+
+<div class="d-flex justify-content-between align-items-center mb-4 border-bottom pb-3">
+    <div>
+        <a asp-action="Index" class="text-decoration-none text-muted mb-2 d-inline-block">
+            <i class="bi bi-arrow-left"></i> Back to Active Staff
+        </a>
+        <h2 class="mb-1">Archived Staff Accounts</h2>
+        <p class="text-muted mb-0">Soft-archived staff and doctor assistants retained for clinical audit history. Restoring re-enables sign-in with a fresh security stamp.</p>
+    </div>
+</div>
+
+<partial name="_ActionSuccessBanner" />
+
+@if (TempData["ErrorMessage"] != null)
+{
+    <div class="alert alert-danger alert-dismissible fade show" role="alert">
+        <i class="bi bi-exclamation-triangle-fill me-2"></i> @TempData["ErrorMessage"]
+        <button type="button" class="btn-close" data-bs-dismiss="alert" aria-label="Close"></button>
+    </div>
+}
+
+<div class="pro-card p-0 overflow-hidden">
+    @if (Model != null && Model.Any())
+    {
+        <div class="table-responsive">
+            <table class="table table-hover mb-0 align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th class="ps-4">Name</th>
+                        <th>Username</th>
+                        <th>Role</th>
+                        <th>Archived On</th>
+                        <th class="text-end pe-4">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var item in Model)
+                    {
+                        <tr>
+                            <td class="ps-4 fw-bold">@item.FullName</td>
+                            <td class="text-muted font-mono-data">@item.Username</td>
+                            <td>
+                                <span class="badge bg-secondary bg-opacity-10 text-secondary border border-secondary-subtle">@item.Role?.RoleName</span>
+                                @if (item.AssignedDoctor != null)
+                                {
+                                    <div class="small text-muted mt-1">Assigned to @item.AssignedDoctor.FullName</div>
+                                }
+                            </td>
+                            <td class="text-muted">@((item.ArchivedAt ?? item.UpdatedAt).ToHospitalTime().ToString("MMM dd, yyyy hh:mm tt"))</td>
+                            <td class="text-end pe-4">
+                                <form asp-action="Restore" asp-route-id="@item.Id" method="post" class="d-inline" onsubmit="return confirm('Restore this staff account?');">
+                                    <button type="submit" class="btn btn-sm btn-outline-success">
+                                        <i class="bi bi-arrow-counterclockwise me-1"></i> Restore
+                                    </button>
+                                </form>
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+    else
+    {
+        <div class="text-center py-5 text-muted">
+            <i class="bi bi-archive fs-1 d-block mb-2 opacity-50"></i>
+            No archived staff accounts found.
+        </div>
+    }
+</div>
