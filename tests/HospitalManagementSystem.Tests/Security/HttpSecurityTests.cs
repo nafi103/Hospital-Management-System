@@ -190,5 +190,21 @@ namespace HospitalManagementSystem.Tests.Security
                 response.Content.Headers.ContentEncoding.Contains("gzip"),
                 "Expected Brotli or Gzip Content-Encoding header on compressed HTML response.");
         }
+
+        [Fact]
+        public async Task PublicDoctorDirectory_AnonymousRequest_Returns200()
+        {
+            using var client = _factory.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                AllowAutoRedirect = false,
+                BaseAddress = new Uri("https://localhost")
+            });
+
+            var response = await client.GetAsync("/Portal/Doctors");
+
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            var html = await response.Content.ReadAsStringAsync();
+            Assert.Contains("Find a Doctor", html);
+        }
     }
 }

@@ -235,11 +235,15 @@ namespace HospitalManagementSystem.Controllers
         }
 
         // GET: Portal/Doctors
+        [AllowAnonymous]
         public async Task<IActionResult> Doctors(string? search, string? category, int? patientId = null)
         {
-            var (patient, _, _, isForbidden) = await ResolvePatientContextAsync(patientId);
-            if (isForbidden) return Forbid();
-            if (patient == null) return Forbid();
+            if (User.Identity?.IsAuthenticated == true && User.IsInRole("Patient"))
+            {
+                var (patient, _, _, isForbidden) = await ResolvePatientContextAsync(patientId);
+                if (isForbidden) return Forbid();
+                if (patient == null) return Forbid();
+            }
 
             var doctors = await _bookingService.GetDoctorDirectoryAsync(search, category);
 

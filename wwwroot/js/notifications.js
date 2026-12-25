@@ -11,38 +11,98 @@ $(document).ready(function () {
 
     let sharedAudioCtx = null;
 
-    function playDing() {
+    function ensureAudioContext() {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return null;
+        if (!sharedAudioCtx) {
+            sharedAudioCtx = new AudioCtx();
+        }
+        if (sharedAudioCtx.state === "suspended") {
+            sharedAudioCtx.resume().catch(function () { /* ignore */ });
+        }
+        return sharedAudioCtx;
+    }
+
+    // Synthesizes a resonant bell note using layered harmonic partials (fundamental + octave + bell overtone)
+    function playBellNote(ctx, destination, freq, startTime, duration, volume) {
+        const partials = [
+            { mult: 1.0, type: "sine", weight: 1.0, decayRatio: 1.0 },
+            { mult: 2.0, type: "triangle", weight: 0.35, decayRatio: 0.7 },
+            { mult: 3.0, type: "sine", weight: 0.14, decayRatio: 0.45 }
+        ];
+
+        partials.forEach(function (p) {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            const partDuration = duration * p.decayRatio;
+
+            osc.type = p.type;
+            osc.frequency.setValueAtTime(freq * p.mult, startTime);
+
+            gain.gain.setValueAtTime(0.0001, startTime);
+            gain.gain.exponentialRampToValueAtTime(Math.max(0.0002, volume * p.weight), startTime + 0.015);
+            gain.gain.exponentialRampToValueAtTime(0.0001, startTime + partDuration);
+
+            osc.connect(gain);
+            gain.connect(destination);
+
+            osc.start(startTime);
+            osc.stop(startTime + partDuration + 0.02);
+        });
+    }
+
+    function playDing(variant) {
         if (!(audioUnlocked || (navigator.userActivation && navigator.userActivation.hasBeenActive))) {
             return;
         }
         try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) return;
-            if (!sharedAudioCtx) {
-                sharedAudioCtx = new AudioCtx();
-            }
-            if (sharedAudioCtx.state === "suspended") {
-                sharedAudioCtx.resume().catch(function () { /* ignore */ });
-            }
+            const ctx = ensureAudioContext();
+            if (!ctx) return;
 
-            const now = sharedAudioCtx.currentTime;
-            // Gentle two-tone hospital chime (880 Hz -> 1174.66 Hz) synthesized locally with zero network dependency
-            [
-                { freq: 880, start: 0, duration: 0.14 },
-                { freq: 1174.66, start: 0.12, duration: 0.22 }
-            ].forEach(function (tone) {
-                const osc = sharedAudioCtx.createOscillator();
-                const gain = sharedAudioCtx.createGain();
-                osc.type = "sine";
-                osc.frequency.setValueAtTime(tone.freq, now + tone.start);
-                gain.gain.setValueAtTime(0.0001, now + tone.start);
-                gain.gain.exponentialRampToValueAtTime(0.14, now + tone.start + 0.02);
-                gain.gain.exponentialRampToValueAtTime(0.0001, now + tone.start + tone.duration);
-                osc.connect(gain);
-                gain.connect(sharedAudioCtx.destination);
-                osc.start(now + tone.start);
-                osc.stop(now + tone.start + tone.duration + 0.01);
-            });
+            const triggerPlayback = function () {
+                const now = ctx.currentTime + 0.02;
+                const master = ctx.createGain();
+                master.gain.setValueAtTime(0.5, now);
+
+                // Compressor keeps the chime loud and crisp without ever clipping laptop speakers
+                const compressor = ctx.createDynamicsCompressor();
+                compressor.threshold.setValueAtTime(-12, now);
+                compressor.ratio.setValueAtTime(6, now);
+                master.connect(compressor);
+                compressor.connect(ctx.destination);
+
+                if (variant === "urgent") {
+                    // Distinct 3-pulse clinical alert for NEWS2 deterioration (~2.0s)
+                    [
+                        { freq: 880.00, start: 0.00, dur: 0.30, vol: 0.55 },
+                        { freq: 1318.51, start: 0.18, dur: 0.45, vol: 0.60 },
+                        { freq: 880.00, start: 0.65, dur: 0.30, vol: 0.55 },
+                        { freq: 1318.51, start: 0.83, dur: 0.45, vol: 0.60 },
+                        { freq: 880.00, start: 1.30, dur: 0.30, vol: 0.55 },
+                        { freq: 1318.51, start: 1.48, dur: 0.65, vol: 0.65 }
+                    ].forEach(function (n) {
+                        playBellNote(ctx, master, n.freq, now + n.start, n.dur, n.vol);
+                    });
+                } else {
+                    // Rich hospital desk chime: ascending C-major bell arpeggio + attention-getting repeat (~2.2s)
+                    [
+                        { freq: 523.25, start: 0.00, dur: 0.55, vol: 0.50 }, // C5
+                        { freq: 659.25, start: 0.18, dur: 0.55, vol: 0.52 }, // E5
+                        { freq: 783.99, start: 0.36, dur: 0.65, vol: 0.55 }, // G5
+                        { freq: 1046.50, start: 0.54, dur: 0.85, vol: 0.62 }, // C6
+                        { freq: 783.99, start: 1.15, dur: 0.55, vol: 0.52 }, // G5 (repeat)
+                        { freq: 1046.50, start: 1.35, dur: 0.95, vol: 0.65 }  // C6 (resonant finish)
+                    ].forEach(function (n) {
+                        playBellNote(ctx, master, n.freq, now + n.start, n.dur, n.vol);
+                    });
+                }
+            };
+
+            if (ctx.state === "suspended") {
+                ctx.resume().then(triggerPlayback).catch(function () { /* ignore */ });
+            } else {
+                triggerPlayback();
+            }
         } catch (_) {
             /* Web Audio unavailable or blocked gracefully */
         }
@@ -64,7 +124,7 @@ $(document).ready(function () {
         const prev = escapeHtml(payload.previousScore);
         const curr = escapeHtml(payload.currentScore);
 
-        playDing();
+        playDing("urgent");
 
         let container = document.getElementById("deterioration-alert-container");
         if (!container) {
@@ -122,7 +182,10 @@ $(document).ready(function () {
     }
 
     let audioUnlocked = false;
-    const unlockAudio = function () { audioUnlocked = true; };
+    const unlockAudio = function () {
+        audioUnlocked = true;
+        ensureAudioContext();
+    };
     window.addEventListener('pointerdown', unlockAudio, { once: true });
     window.addEventListener('keydown', unlockAudio, { once: true });
 

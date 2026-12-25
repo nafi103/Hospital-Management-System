@@ -16,7 +16,7 @@ using HospitalManagementSystem.Services;
 
 namespace HospitalManagementSystem.Controllers
 {
-    [Authorize(Roles = "Assistant,Receptionist")]
+    [Authorize(Roles = "Admin,Assistant,Receptionist")]
     public class AppointmentsController : Controller
     {
         private readonly ApplicationDbContext _context;
