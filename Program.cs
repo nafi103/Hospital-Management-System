@@ -17,11 +17,10 @@ using HospitalManagementSystem.Services.Providers;
 var builder = WebApplication.CreateBuilder(args);
 
 // Respect cloud-injected PORT (Azure App Service, Container Apps, Render, Railway)
-// when ASPNETCORE_URLS and ASPNETCORE_HTTP_PORTS are not explicitly configured.
+// when ASPNETCORE_URLS is not explicitly configured (overrides base image ASPNETCORE_HTTP_PORTS).
 var port = Environment.GetEnvironmentVariable("PORT");
 if (!string.IsNullOrWhiteSpace(port)
-    && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"))
-    && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")))
+    && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS")))
 {
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 }
