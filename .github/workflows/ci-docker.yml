@@ -1,0 +1,79 @@
+name: CI & Docker Publish
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    name: Build & Test (.NET 10 + PostgreSQL 17)
+    runs-on: ubuntu-latest
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: HospitalDB_Test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: ci_test_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      HMS_TEST_PG_CONNECTION: Host=localhost;Port=5432;Database=HospitalDB_Test;Username=postgres;Password=ci_test_password
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Restore & Build (Release)
+        run: dotnet build "Hospital Management System.csproj" -c Release
+
+      - name: Migrate test database & run PostgreSQL concurrency tests
+        run: dotnet test tests/HospitalManagementSystem.Tests/HospitalManagementSystem.Tests.csproj --filter "FullyQualifiedName~PostgresConcurrencyTests" --verbosity normal
+
+      - name: Run full xUnit test suite
+        run: dotnet test tests/HospitalManagementSystem.Tests/HospitalManagementSystem.Tests.csproj --no-build --verbosity normal
+
+  docker:
+    name: Build & Push Docker Image (GHCR)
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push Docker image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: |
+            ghcr.io/nafi103/hospital-management-system:latest
+            ghcr.io/nafi103/hospital-management-system:${{ github.sha }}
