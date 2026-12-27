@@ -331,7 +331,7 @@ namespace HospitalManagementSystem.Tests.Integration
                 ctx3.Patients.Remove(tracked!);
                 var ex = await Assert.ThrowsAsync<DbUpdateException>(() => ctx3.SaveChangesAsync());
                 var pg = Assert.IsType<PostgresException>(ex.InnerException);
-                Assert.Equal(PostgresErrorCodes.RestrictViolation, pg.SqlState);
+                Assert.Equal(PostgresErrorCodes.ForeignKeyViolation, pg.SqlState);
             }
         }
     }
