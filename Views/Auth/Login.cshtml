@@ -1,18 +1,21 @@
 @inject Microsoft.AspNetCore.Hosting.IWebHostEnvironment Env
+@inject Microsoft.Extensions.Configuration.IConfiguration Configuration
 @{
     ViewData["Title"] = "Log In";
     Layout = "_Layout";
     var isDev = Env.IsDevelopment();
+    var demoModeEnabled = isDev || Configuration.GetValue<bool>("DemoMode:Enabled");
+    var modeLabel = isDev ? "Development" : "Live Demo";
 }
 
 <div class="row justify-content-center align-items-center" style="min-height: 70vh;">
-    <div class="@(isDev ? "col-md-10 col-lg-8" : "col-md-6 col-lg-5")">
+    <div class="@(demoModeEnabled ? "col-md-10 col-lg-8" : "col-md-6 col-lg-5")">
         <div class="card border-0 shadow-lg" style="border-radius: 1rem;">
             <div class="card-body p-5 text-center">
                 <i class="bi bi-hospital text-primary mb-3 d-block" style="font-size: 3rem;"></i>
                 <h3 class="fw-bold mb-1">Welcome Back</h3>
                 <div class="row g-4 mt-2">
-                    <div class="@(isDev ? "col-md-5" : "col-12")">
+                    <div class="@(demoModeEnabled ? "col-md-5" : "col-12")">
                         <h5 class="mb-4 text-secondary border-bottom pb-2">Sign In</h5>
                         @if (ViewBag.Error != null)
                         {
@@ -28,10 +31,10 @@
                                 <input type="password" name="password" class="form-control" autocomplete="current-password" required />
                             </div>
                             <button type="submit" class="btn btn-primary w-100 mb-2">Log In</button>
-                            @if (isDev)
+                            @if (demoModeEnabled)
                             {
                                 <div class="mt-3 p-2 bg-light rounded border text-muted small text-start">
-                                    <div class="fw-bold mb-1 text-secondary">Demo Credentials (Development Only):</div>
+                                    <div class="fw-bold mb-1 text-secondary">Demo Credentials (@modeLabel):</div>
                                     <div>&bull; <strong>Admin:</strong> <code>admin</code></div>
                                     <div>&bull; <strong>Doctor:</strong> <code>drmock</code> / <code>dr2</code> (<code>Passw0rd!</code>)</div>
                                     <div>&bull; <strong>Staff:</strong> <code>mock-assistant</code>, <code>pharmacistmock</code>, <code>reception1</code> (<code>Passw0rd!</code>)</div>
@@ -41,10 +44,10 @@
                         </form>
                     </div>
 
-                    @if (isDev)
+                    @if (demoModeEnabled)
                     {
                         <div class="col-md-7 border-start">
-                            <h5 class="mb-4 text-secondary border-bottom pb-2">One-Click Mock Login (Development)</h5>
+                            <h5 class="mb-4 text-secondary border-bottom pb-2">One-Click Role Login (@modeLabel)</h5>
                             <div class="row g-3">
                                 <div class="col-md-6">
                                     <form asp-action="MockLogin" method="post">
@@ -128,10 +131,12 @@
                     }
                 </div>
                 
-                @if (isDev)
+                @if (demoModeEnabled)
                 {
                     <div class="mt-4 pt-4 border-top text-muted small">
-                        Development environment: one-click login shortcuts are disabled in production.
+                        @(isDev
+                            ? "Development environment: one-click login shortcuts are disabled in production unless DemoMode:Enabled is true."
+                            : "Live demo environment: select any role above to explore the system with pre-seeded sample data.")
                     </div>
                 }
             </div>

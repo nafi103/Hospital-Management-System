@@ -16,6 +16,16 @@ using HospitalManagementSystem.Services.Providers;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Respect cloud-injected PORT (Azure App Service, Container Apps, Render, Railway)
+// when ASPNETCORE_URLS and ASPNETCORE_HTTP_PORTS are not explicitly configured.
+var port = Environment.GetEnvironmentVariable("PORT");
+if (!string.IsNullOrWhiteSpace(port)
+    && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_URLS"))
+    && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("ASPNETCORE_HTTP_PORTS")))
+{
+    builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+}
+
 // Add services to the container.
 builder.Services.AddControllersWithViews();
 
@@ -122,6 +132,10 @@ builder.Services.AddHealthChecks();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    // Cloud platforms (Azure App Service, Container Apps, Render, Railway) terminate TLS
+    // at an edge reverse proxy outside loopback; clear defaults so X-Forwarded-Proto is honored.
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Clear();
 });
 
 // ডাটাবেস কানেকশন সেটআপ (অবশ্যই builder.Build() এর আগে থাকতে হবে)
@@ -179,6 +193,33 @@ var app = builder.Build();
 if (!args.Contains("--seed-demo"))
 {
     _ = app.Services.GetRequiredService<IPrescriptionSecurityService>();
+}
+
+// Optional cloud-deployment startup hooks (off by default in appsettings.json).
+// When enabled via environment variables (Database__AutoMigrate=true,
+// Database__AutoSeedDemoIfEmpty=true), applies pending EF Core migrations and seeds
+// demo data on first boot of an empty database (checked via Patients, since baseline
+// migrations already seed default Roles/Users/Beds/Medicines).
+if (!args.Contains("--seed-demo"))
+{
+    using var startupScope = app.Services.CreateScope();
+    var startupLogger = startupScope.ServiceProvider.GetRequiredService<ILogger<Program>>();
+    var startupDb = startupScope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+    var autoMigrate = app.Configuration.GetValue<bool>("Database:AutoMigrate");
+    var autoSeedDemo = app.Configuration.GetValue<bool>("Database:AutoSeedDemoIfEmpty");
+
+    if (autoMigrate && startupDb.Database.IsRelational())
+    {
+        startupLogger.LogInformation("Database:AutoMigrate is enabled; applying pending EF Core migrations.");
+        await startupDb.Database.MigrateAsync();
+    }
+
+    if (autoSeedDemo && startupDb.Database.IsRelational() && !await startupDb.Patients.IgnoreQueryFilters().AnyAsync())
+    {
+        startupLogger.LogInformation("Database:AutoSeedDemoIfEmpty is enabled and Patients table is empty; seeding demo data.");
+        var seeder = startupScope.ServiceProvider.GetRequiredService<DemoDataSeeder>();
+        await seeder.SeedAsync();
+    }
 }
 
 // One-time seed: if no provider has ever been configured through the admin UI, copy

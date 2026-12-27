@@ -11,6 +11,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using HospitalManagementSystem.Models;
 
@@ -31,18 +32,24 @@ namespace HospitalManagementSystem.Controllers
         private readonly IWebHostEnvironment _environment;
         private readonly IMemoryCache? _cache;
         private readonly ILogger<AuthController>? _logger;
+        private readonly IConfiguration? _configuration;
 
         public AuthController(
             ApplicationDbContext context,
             IWebHostEnvironment environment,
             IMemoryCache? cache = null,
-            ILogger<AuthController>? logger = null)
+            ILogger<AuthController>? logger = null,
+            IConfiguration? configuration = null)
         {
             _context = context;
             _environment = environment;
             _cache = cache;
             _logger = logger;
+            _configuration = configuration;
         }
+
+        private bool IsDemoLoginEnabled() =>
+            _environment.IsDevelopment() || (_configuration?.GetValue<bool>("DemoMode:Enabled") ?? false);
 
         [HttpGet]
         [AllowAnonymous]
@@ -202,7 +209,7 @@ namespace HospitalManagementSystem.Controllers
         [EnableRateLimiting("auth-login")]
         public async Task<IActionResult> MockLogin(string role)
         {
-            if (!_environment.IsDevelopment())
+            if (!IsDemoLoginEnabled())
             {
                 return NotFound();
             }
